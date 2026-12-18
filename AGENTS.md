@@ -1,6 +1,12 @@
 # DOGE
 
-Indian Parliament tracker: past sessions, sitting members, and what is happening in a live session. The project is at its start: the product is being shaped with `/grill-with-docs`, and the code in `backend/` and `frontend/` is an earlier constituency-funds prototype ("DOGE Bharat"), so treat it as material to reuse or replace, not settled design.
+Indian Parliament tracker: past Sessions, sitting Members, and what is happening while a Session is underway. The spec is ark4u/DOGE#1 and its tickets; `backend/` (loader and read API) and `frontend/` (Next.js pages) are the bare-bones app from #3 that later tickets grow.
+
+## Checks
+
+- `backend/`: `uv run pytest` (needs Docker: the tests start their own Postgres 16) and `uv run mypy`.
+- `frontend/`: `npm run typecheck` and `npm run lint`.
+- `scripts/browser-test.sh`: the whole stack in Docker, loaded from saved sansad.in responses with the clock stopped, then the Playwright tests.
 
 ## Agent skills
 

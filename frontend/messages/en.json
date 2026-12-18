@@ -1,0 +1,31 @@
+{
+  "locale": "en-IN",
+  "site": {
+    "name": "DOGE",
+    "tagline": "The Lok Sabha, plainly",
+    "description": "A neutral, sourced record of what the Lok Sabha and its Members do."
+  },
+  "today": {
+    "question": "Is the Lok Sabha sitting today?",
+    "yes": "Yes, today is a Sitting day.",
+    "no": "No, today is not a Sitting day.",
+    "calendarNote": "{date}. This comes from the official calendar, which cannot tell whether the House is sitting at this moment.",
+    "nextQuestion": "When does it sit next?",
+    "session": "Session {session}",
+    "noneScheduled": "No more Sitting days are scheduled yet.",
+    "notLoaded": "The official calendar has not been loaded yet, so we cannot say."
+  },
+  "source": {
+    "link": "Source: {credit} ↗",
+    "fetchedAt": "Calendar as fetched on {time}"
+  },
+  "footer": {
+    "credit": "Data from the Lok Sabha Secretariat (sansad.in), credited and linked on every item. Non-commercial: no ads, trackers or cookies.",
+    "reportError": "Report an error",
+    "issueTitle": "Error on {url}",
+    "issueBody": "Page: {url}\n\nWhat is wrong, and where did you see the correct fact?\n\n"
+  },
+  "time": {
+    "ist": "{time} IST"
+  }
+}

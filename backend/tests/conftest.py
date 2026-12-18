@@ -1,0 +1,69 @@
+"""Test helpers: a real Postgres, saved sansad.in responses and an injected IST clock.
+
+Tests drive the main seam (ADR 0003, spec #1): saved responses go in through
+the source client and the loader, and the read API's JSON comes out.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, create_engine
+from testcontainers.community.postgres import PostgresContainer
+
+from doge.api import create_app
+from doge.archive import RawArchive
+from doge.clock import IST, FixedClock
+from doge.migrate import upgrade
+from doge.sansad import ReplayTransport, SavedResponse, SourceClient
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def at(text: str) -> FixedClock:
+    """A clock stopped at an IST time, written as 'YYYY-MM-DD HH:MM'."""
+    return FixedClock(datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=IST))
+
+
+def saved(name: str) -> SavedResponse:
+    """A fresh copy of a saved response, safe to edit in the test that uses it."""
+    return SavedResponse.from_json(json.loads((FIXTURES / name).read_text()))
+
+
+@pytest.fixture(scope="session")
+def database_url() -> Iterator[str]:
+    with PostgresContainer("postgres:16-alpine", driver="psycopg") as postgres:
+        yield postgres.get_connection_url()
+
+
+@pytest.fixture
+def engine(database_url: str) -> Iterator[Engine]:
+    """An empty database at the latest migration, for each test."""
+    engine = create_engine(database_url)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+    upgrade(database_url)
+    yield engine
+    engine.dispose()
+
+
+class Site:
+    """sansad.in replayed from saved responses, loaded into Postgres, read through the API."""
+
+    def __init__(self, engine: Engine, *responses: SavedResponse) -> None:
+        self.engine = engine
+        self.transport = ReplayTransport(responses)
+
+    def client(self, clock: FixedClock) -> SourceClient:
+        return SourceClient(self.transport, RawArchive(self.engine), clock, min_interval_seconds=0)
+
+    def get(self, path: str, clock: FixedClock) -> Any:
+        response = TestClient(create_app(self.engine, clock)).get(path)
+        assert response.status_code == 200, response.text
+        return response.json()

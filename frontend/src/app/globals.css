@@ -1,0 +1,115 @@
+/* The look chosen on #3 (prototype variant D): system sans-serif, large tap targets,
+   neutral colours. Teal marks links and actions, nothing else; amber is kept for data
+   warnings. No red or green for above or below a House average, and no party colours. */
+:root {
+  --ink: #1b2130;
+  --ink-soft: #4d5566;
+  --muted: #6b7385;
+  --label: #5d6678;
+  --line: #e1e4ea;
+  --page: #fbfbfd;
+  --link: #0b6464;
+  --warn-bg: #fff8e1;
+  --warn-ink: #6a5200;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  background: var(--page);
+  color: var(--ink);
+  font: 17px/1.45 var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+a {
+  color: var(--link);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+a:hover,
+a:focus-visible {
+  text-decoration: underline;
+}
+
+.site-header,
+main,
+.site-footer {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding-inline: 18px;
+}
+
+.site-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-block: 14px;
+}
+
+.brand {
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.tagline {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+main {
+  padding-bottom: 24px;
+}
+
+.question {
+  margin: 30px 0 6px;
+  color: var(--label);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.answer {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 780;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+
+.answer.next {
+  font-size: 26px;
+}
+
+.sub {
+  margin: 8px 0 0;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.source {
+  margin: 28px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.source span::before {
+  content: " · ";
+}
+
+.site-footer {
+  padding-block: 28px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
