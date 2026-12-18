@@ -25,7 +25,7 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 
 from doge import CONSTITUENCIES, FIRST_SITTING, LOK_SABHA
 from doge.archive import RawArchive
-from doge.bills import Bill, InCharge, describe, in_charge, merge, ministry_key, name_key, text_as_introduced
+from doge.bills import Bill, InCharge, Match, Names, describe, in_charge, merge, ministry_key, text_as_introduced
 from doge.clock import IST, clock_from_env
 from doge.db import (
     BILLS,
@@ -568,11 +568,13 @@ def load_bills(engine: Engine, client: SourceClient) -> int:
     from the Rajya Sabha is taken up by it (ADR 0001).
 
     A Government Bill's Minister in charge is read from the back cover of its text as
-    introduced, once per text, because the list names no Minister; a Private Member's
-    Bill's Member comes from the list. Each is matched to the Persons loaded (Members of
-    the 18th Lok Sabha only, for a Private Member's Bill), and each Bill's Ministry to the
-    Ministries the Offices name, so run the members and offices steps first. A name that
-    matches no one, or more than one, is reported and left unlinked (doge.bills).
+    introduced, once per text, because the list names no Minister (ADR 0007); a Private
+    Member's Bill's Member comes from the list. Each is matched to the Persons loaded
+    (Members of the 18th Lok Sabha only, for a Private Member's Bill), and each Bill's
+    Ministry to the Ministries the Offices name, so run the members and offices steps
+    first. A Ministry's name is matched exactly; a Person's by first and last names when
+    the whole name matches no one, which is reported. A name that matches no one, or more
+    than one, is reported and left unlinked (doge.bills).
 
     The lists are read and checked in full before anything is written, so one that cannot
     be trusted fails loudly and leaves the Bills already loaded untouched. A Bill's text
@@ -598,17 +600,16 @@ def load_bills(engine: Engine, client: SourceClient) -> int:
         back_covers: dict[str, str | None] = {
             url: text for url, text in connection.execute(select(bill_text.c.url, bill_text.c.back_cover)).all()
         }
-    # The ids of the Persons, the 18th Lok Sabha's Members among them, and the Ministries,
-    # by the key their names are matched on.
-    persons_by_name: dict[tuple[str, ...], list[int]] = {}
-    members_by_name: dict[tuple[str, ...], list[int]] = {}
-    for row in people:
-        persons_by_name.setdefault(name_key(row.name), []).append(row.id)
-        if row.mpsno in members:
-            members_by_name.setdefault(name_key(row.name), []).append(row.id)
+    # The names to match: the Persons', the 18th Lok Sabha's Members' among them, and the
+    # Ministries', whose ids are kept by the key their names are matched on.
+    persons = Names((row.id, row.name) for row in people)
+    members_of_this_lok_sabha = Names((row.id, row.name) for row in people if row.mpsno in members)
     ministries_by_name: dict[str, list[int]] = {}
     for ministry_row in ministries:
         ministries_by_name.setdefault(ministry_key(ministry_row.name), []).append(ministry_row.id)
+
+    def find_ministry(name: str) -> Match:
+        return Match(ministries_by_name.get(ministry_key(name), []))
 
     failures: list[SourceError] = []
     texts = {text_as_introduced(b.record.documents) for b in merged.bills if b.record.kind is BillKind.GOVERNMENT}
@@ -623,18 +624,18 @@ def load_bills(engine: Engine, client: SourceClient) -> int:
             connection.execute(insert(bill_text).values(url=url, back_cover=text.value, fetched_at=text.fetched_at))
 
     rows = []
-    unmatched_names = Unmatched("%r, in charge of %s, matches %s; it is left unlinked", "Persons", "no one")
-    unmatched_ministries = Unmatched("Ministry %r, of %s, matches %s; it is left unlinked", "Ministries", "no Ministry")
+    unmatched_names = Unmatched("%r, in charge of %s,", "Persons", "no one", persons.names)
+    unmatched_ministries = Unmatched("Ministry %r, of %s,", "Ministries", "no Ministry")
     for merged_bill in merged.bills:
         record, who = merged_bill.record, describe(merged_bill.record)
         if record.kind is BillKind.PRIVATE_MEMBER:
             line = name = record.introduced_by
-            person_id = unmatched_names.match(name, name_key, members_by_name, who)
+            person_id = unmatched_names.match(name, members_of_this_lok_sabha.match, who)
         else:
             named = _minister_in_charge(merged_bill, back_covers)
             line, name = (named.line, named.name) if named else (None, None)
-            person_id = unmatched_names.match(name, name_key, persons_by_name, who)
-        ministry_id = unmatched_ministries.match(record.ministry, ministry_key, ministries_by_name, who)
+            person_id = unmatched_names.match(name, persons.match, who)
+        ministry_id = unmatched_ministries.match(record.ministry, find_ministry, who)
         rows.append(
             {
                 "slug": merged_bill.slug,
@@ -699,28 +700,40 @@ def _taken_up(record: BillRecord, listed_for: House) -> bool:
 
 @dataclass
 class Unmatched:
-    """Matches names to ids by a key, exactly, and reports together each name that
-    matched no one or more than one, with the Bills that gave it; those are left unlinked."""
+    """Takes the one id each name matched, and reports together, with the Bills that gave
+    it, each name that matched no one or more than one, which is left unlinked, and each
+    linked by its first and last names alone."""
 
-    message: str  # with the name, the Bills and how many it matched
+    named: str  # with the name and the Bills
     plural: str
     nothing: str
-    found: dict[tuple[str, int], list[str]] = field(default_factory=dict)
+    names: Mapping[int, str] = field(default_factory=dict)  # what each id is called
+    left: dict[tuple[str, int, bool], list[str]] = field(default_factory=dict)
+    linked_loosely: dict[tuple[str, int], list[str]] = field(default_factory=dict)
 
-    def match[K](self, name: str | None, key: Callable[[str], K], ids: Mapping[K, list[int]], who: str) -> int | None:
-        """The one id the name's key finds, or None, with the name noted to report."""
+    def match(self, name: str | None, find: Callable[[str], Match], who: str) -> int | None:
+        """The one id the name matched, or None, with the name noted to report."""
         if name is None:
             return None
-        matched = ids.get(key(name), [])
-        if len(matched) == 1:
-            return matched[0]
-        self.found.setdefault((name, len(matched)), []).append(who)
+        matched = find(name)
+        if len(matched.ids) == 1:
+            if matched.loosely:
+                self.linked_loosely.setdefault((name, matched.ids[0]), []).append(who)
+            return matched.ids[0]
+        self.left.setdefault((name, len(matched.ids), matched.loosely), []).append(who)
         return None
 
     def report(self) -> None:
-        for (name, matched), bills_named in sorted(self.found.items()):
+        for (name, matched, loosely), bills_named in sorted(self.left.items()):
             how_many = f"{matched} {self.plural} loaded" if matched else f"{self.nothing} loaded"
-            log.warning(self.message, name, ", ".join(bills_named), how_many)
+            how = " by first and last names" if loosely and matched else ""
+            log.warning(self.named + " matches %s%s; it is left unlinked", name, ", ".join(bills_named), how_many, how)
+        for (name, id_), bills_named in sorted(self.linked_loosely.items()):
+            log.warning(
+                self.named + " matches %s by the whole name; it is linked to %s, the only one loaded with the "
+                "same first and last names",
+                name, ", ".join(bills_named), self.nothing, self.names[id_],
+            )  # fmt: skip
 
 
 def _minister_in_charge(merged_bill: Bill, back_covers: Mapping[str, str | None]) -> InCharge | None:

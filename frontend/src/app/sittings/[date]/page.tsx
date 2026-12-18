@@ -1,5 +1,6 @@
-// A Sitting: its date, Session and Sitting period, and the Bills that moved that day in
-// either House. Later tickets add its papers, Questions, debate items and Attendance.
+// A Sitting: its date, Session and Sitting period, and the Bills introduced in or passed
+// by the Lok Sabha that day. Later tickets add its papers, Questions, debate items and
+// Attendance.
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { findSitting } from "@/lib/api";

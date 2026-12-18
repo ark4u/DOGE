@@ -39,7 +39,8 @@ export type Sitting = {
   sitting_period: SittingPeriod | null;
   source: Source | null;
   debates_source: Source | null;
-  // The Bills that reached a stage that day, with those stages.
+  // The Bills introduced in or passed by the Lok Sabha that day, with those stages;
+  // the Rajya Sabha's stages and assent are on each Bill's page.
   bills: { bill: BillBrief; stages: BillStage[] }[];
   bills_sources: Source[];
 };

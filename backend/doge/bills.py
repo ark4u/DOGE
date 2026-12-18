@@ -7,9 +7,11 @@ the Bill's own dates: three Bills assented to on 12 Dec 2026 were still "Passed"
 number and year are made one Bill, and where its status lags behind its dates, the
 dates win. What the entries cannot settle is reported and left out, never guessed.
 
-Names are matched exactly: the same words in any order, leaving out titles and the
-dots of initials, so "Kinjarapu Rammohan Naidu" is "Shri Rammohan Naidu Kinjarapu".
-A name that matches no one, or more than one, is reported and left unlinked.
+A name is matched by its words, leaving out titles and the dots of initials: first the
+same words in any order, so "Kinjarapu Rammohan Naidu" is "Shri Rammohan Naidu
+Kinjarapu"; then, if that matches no one, the same first and last names, so "Shri Piyush
+Goyal" is Piyush Vedprakash Goyal. A name that matches no one, or more than one, is
+left unlinked; each is reported, and so is each linked by first and last names alone.
 """
 
 from __future__ import annotations
@@ -152,10 +154,43 @@ def _bracketed(text: str) -> list[str]:
     return found
 
 
-def name_key(name: str) -> tuple[str, ...]:
-    """A name's words, without titles, in order: "Shashi Tharoor Dr." and "Dr. Shashi
-    Tharoor" give the same key."""
-    return tuple(sorted(w for w in re.findall(r"[a-z0-9]+", ascii_fold(name)) if w not in TITLES))
+@dataclass(frozen=True)
+class Match:
+    """The ids a name matched, and whether by its first and last names alone, because
+    the whole name matched no one."""
+
+    ids: list[int]
+    loosely: bool = False
+
+
+class Names:
+    """Persons' names, each with its id, to match the names a Bill gives against."""
+
+    def __init__(self, named: Iterable[tuple[int, str]]) -> None:
+        self.names: dict[int, str] = {}
+        self._whole: dict[tuple[str, ...], list[int]] = {}
+        self._first_last: dict[tuple[str, str], list[int]] = {}
+        for id_, name in named:
+            words = _name_words(name)
+            self.names[id_] = name
+            self._whole.setdefault(tuple(sorted(words)), []).append(id_)
+            if words:
+                self._first_last.setdefault((words[0], words[-1]), []).append(id_)
+
+    def match(self, name: str) -> Match:
+        """Whoever has the same words in their name, in any order; or, if no one has,
+        whoever has the same first and last names."""
+        words = _name_words(name)
+        whole = self._whole.get(tuple(sorted(words)), [])
+        if whole or not words:
+            return Match(whole)
+        return Match(self._first_last.get((words[0], words[-1]), []), loosely=True)
+
+
+def _name_words(name: str) -> list[str]:
+    """A name's words in order, without titles, dots or doubled spaces: "Kanimozhi
+    Karunanidhi Smt." and "Smt.  Kanimozhi Karunanidhi" give kanimozhi, karunanidhi."""
+    return [w for w in re.findall(r"[a-z0-9]+", ascii_fold(name)) if w not in TITLES]
 
 
 def ministry_key(name: str) -> str:

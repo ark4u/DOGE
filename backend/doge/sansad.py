@@ -471,7 +471,7 @@ class SourceClient:
     def bill_text(self, url: str) -> Fetched[str | None]:
         """The back cover of a Bill's text, a PDF the Bills list links to: the last page,
         which names the Minister or Member in charge of the Bill, as in "(Shri Amit Shah,
-        Minister of Home Affairs and Cooperation)". The Bills list names no Minister.
+        Minister of Home Affairs and Cooperation)". The Bills list names no Minister (ADR 0007).
 
         Only the back cover's text is archived, never the PDF (ADR 0004). None when
         the back cover has no text to read, as a scanned text has not."""

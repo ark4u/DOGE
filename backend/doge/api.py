@@ -125,7 +125,7 @@ class Sitting(BaseModel):
     # show the House sat that day.
     source: Source | None
     debates_source: Source | None
-    # The Bills that reached a stage that day, in either House.
+    # The Bills introduced in or passed by the Lok Sabha that day.
     bills: list[BillMoved]
     # The Bills list of each House whose Bills are listed, as fetched; none until the
     # Bills are loaded.
@@ -401,7 +401,7 @@ class Bills(BaseModel):
 
 
 class BillMoved(BaseModel):
-    """A Bill that reached one or more stages on a day."""
+    """A Bill that reached one or more of the Lok Sabha's stages on a day."""
 
     bill: BillBrief
     stages: list[BillStage]
@@ -514,19 +514,25 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             period = next((p for p in _sitting_periods(connection, row.session) if _within(date, p)), None)
             source = _source(connection, SITTING_DAYS)
             debates_source = _debates_source(connection, [row.session])
+            # Only the Lok Sabha's own stages: a Bill introduced in it or passed by it that
+            # day. The Rajya Sabha's stages and assent are on the Bill's page.
             moved = connection.execute(
                 select(bill)
                 .where(
                     or_(
-                        bill.c.introduced_date == date,
+                        and_(bill.c.house == House.LOK_SABHA, bill.c.introduced_date == date),
                         bill.c.passed_lok_sabha_date == date,
-                        bill.c.passed_rajya_sabha_date == date,
-                        bill.c.assented_date == date,
                     )
                 )
                 .order_by(bill.c.house, bill.c.year, bill.c.id)
             ).all()
-            bills = [BillMoved(bill=_bill_brief(b), stages=[s for s in _stages(b) if s.date == date]) for b in moved]
+            bills = [
+                BillMoved(
+                    bill=_bill_brief(b),
+                    stages=[s for s in _stages(b) if s.house == House.LOK_SABHA and s.date == date],
+                )
+                for b in moved
+            ]
             bills_sources = _bills_sources(connection, [b.bill for b in bills])
         return Sitting(
             date=date,

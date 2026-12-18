@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, text
 
-from doge.bills import settle_status
+from doge.bills import Match, Names, settle_status
 from doge.clock import IST
 from doge.loader import load_bills, load_members, load_offices, load_sessions
 from doge.sansad import BillKind, BillRecord, BillStatus, FetchFailed, House, SavedResponse, ShapeChanged
@@ -88,11 +88,11 @@ def test_a_bill_from_the_rajya_sabha_that_the_lok_sabha_took_up_has_dated_stages
         "category": "Ordinary Bill",
         "ministry": {"slug": "commerce-and-industry", "name": "Ministry of Commerce and Industry"},
         "ministry_as_given": "COMMERCE AND INDUSTRY",
-        # The Members loaded name him Piyush Vedprakash Goyal, which is not this name, so
-        # he is not linked.
+        # The Members loaded name him Piyush Vedprakash Goyal: no one has this whole name,
+        # and he is the only one with its first and last names.
         "in_charge": {
             "as_given": "Shri Piyush Goyal, Minister of Commerce and Industry",
-            "person": None,
+            "person": {"slug": "5551-piyush-vedprakash-goyal", "name": "Piyush Vedprakash Goyal"},
             "member_slug": None,
             "source": source(as_introduced, RS),
         },
@@ -121,9 +121,14 @@ def test_a_bill_from_the_rajya_sabha_that_the_lok_sabha_took_up_has_dated_stages
     }
     assert (
         "'Shri Piyush Goyal', in charge of LS Bill 104 of 2026, LS Bill 108 of 2025, RS Bill LIV of 2024, "
-        "matches no one loaded; it is left unlinked"
+        "matches no one by the whole name; it is linked to Piyush Vedprakash Goyal, the only one loaded with "
+        "the same first and last names"
     ) in caplog.messages
-    assert site.get("/people/5551-piyush-vedprakash-goyal", READ)["bills_in_charge"] == []
+    assert slugs(site.get("/people/5551-piyush-vedprakash-goyal", READ)["bills_in_charge"]) == [
+        "ls-104-2026",
+        "ls-108-2025",
+        "rs-liv-2024",
+    ]
 
 
 def test_lists_each_bill_introduced_in_or_taken_up_by_the_18th_lok_sabha_once(
@@ -202,7 +207,7 @@ def test_a_private_members_bill_links_its_member_whose_page_lists_their_bills(en
     assert site.get("/people/4569-shashi-tharoor", READ)["bills_in_charge"] == []
 
 
-def test_an_introducing_member_whose_name_matches_no_member_is_reported_and_left_unlinked(
+def test_an_introducing_member_whose_whole_name_matches_no_member_is_linked_by_first_and_last_names_and_reported(
     engine: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.WARNING, logger="doge.loader"):
@@ -213,15 +218,77 @@ def test_an_introducing_member_whose_name_matches_no_member_is_reported_and_left
     # The Member list names her Kanimozhi Rajathi Karunanidhi.
     assert page["in_charge"] == {
         "as_given": "Kanimozhi Karunanidhi Smt.",
-        "person": None,
-        "member_slug": None,
+        "person": {"slug": "4960-kanimozhi-rajathi-karunanidhi", "name": "Kanimozhi Rajathi Karunanidhi"},
+        "member_slug": "4960-thoothukkudi-tamil-nadu",
         "source": source(LS_BILLS_PAGE),
     }
-    assert (
+    assert slugs(site.get(KANIMOZHI, READ)["private_members_bills"]) == ["ls-30-2025", "ls-52-2025", "ls-92-2025"]
+    # Every name linked by first and last names alone is reported: hers and Piyush
+    # Goyal's, and no others.
+    assert [m for m in caplog.messages if "first and last names" in m] == [
         "'Kanimozhi Karunanidhi Smt.', in charge of LS Bill 30 of 2025, LS Bill 52 of 2025, LS Bill 92 of 2025, "
-        "matches no one loaded; it is left unlinked"
-    ) in caplog.messages
-    assert site.get(KANIMOZHI, READ)["private_members_bills"] == []
+        "matches no one by the whole name; it is linked to Kanimozhi Rajathi Karunanidhi, the only one loaded "
+        "with the same first and last names",
+        "'Shri Piyush Goyal', in charge of LS Bill 104 of 2026, LS Bill 108 of 2025, RS Bill LIV of 2024, "
+        "matches no one by the whole name; it is linked to Piyush Vedprakash Goyal, the only one loaded with "
+        "the same first and last names",
+    ]
+    # No other name in the Bills is left unlinked.
+    assert [m for m in caplog.messages if m.startswith("'") and "left unlinked" in m] == []
+
+
+@pytest.mark.parametrize(
+    ("name", "matched"),
+    [
+        # The same words in any order, without titles, dots or doubled spaces.
+        ("Asha Devi Example", Match([1])),
+        ("Smt.  Example, Asha Devi", Match([1])),
+        # No one has the whole name; one has its first and last names.
+        ("Shri Ravi Sample", Match([3], loosely=True)),
+        # No one has the whole name, and two have its first and last names: unlinked.
+        ("Dr. Asha Example", Match([1, 2], loosely=True)),
+        # No one has the whole name or its first and last names: unlinked.
+        ("Mohan Sample", Match([], loosely=True)),
+        # Two have the whole name: unlinked, and their first and last names are not tried.
+        ("Kiran Patil Example", Match([4, 5])),
+    ],
+)
+def test_a_name_is_matched_whole_and_then_by_first_and_last_names(name: str, matched: Match) -> None:
+    # Made-up names, not anyone's.
+    names = Names(
+        [
+            (1, "Asha Devi Example"),
+            (2, "Asha Rani Example"),
+            (3, "Ravi Kumar Sample"),
+            (4, "Kiran Patil Example"),
+            (5, "Example Kiran Patil"),
+        ]
+    )
+
+    assert names.match(name) == matched
+
+
+def test_an_old_ministry_name_is_shown_as_the_list_gives_it_unlinked_and_reported(
+    engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="doge.loader"):
+        site = with_bills(engine)
+
+    page = site.get("/bills/ls-112-2024", READ)
+
+    # The Ministry of Shipping is now the Ministry of Ports, Shipping and Waterways; no
+    # name is mapped to another.
+    assert (page["ministry"], page["ministry_as_given"]) == (None, "SHIPPING")
+    assert [m for m in caplog.messages if m.startswith("Ministry ")] == [
+        "Ministry 'ENVIRONMENT AND FORESTS', of LS Bill 79 of 2024, LS Bill 81 of 2024, LS Bill 46 of 2024, "
+        "LS Bill 60 of 2024, matches no Ministry loaded; it is left unlinked",
+        "Ministry 'LABOUR', of LS Bill 79 of 2025, LS Bill 83 of 2025, LS Bill 56 of 2024, matches no Ministry "
+        "loaded; it is left unlinked",
+        "Ministry 'SHIPPING', of LS Bill 111 of 2024, LS Bill 112 of 2024, matches no Ministry loaded; it is "
+        "left unlinked",
+        "Ministry 'WATER RESOURCES', of LS Bill 85 of 2024, LS Bill 29 of 2024, LS Bill 47 of 2024, matches no "
+        "Ministry loaded; it is left unlinked",
+    ]
 
 
 def test_a_government_bills_minister_comes_from_its_text_and_lists_it_with_their_ministry(engine: Engine) -> None:
@@ -280,7 +347,7 @@ def test_a_scanned_text_names_no_minister_and_is_reported(engine: Engine, caplog
         assert list(unnamed) == ["ls-15-2025", "ls-34-2025", "ls-35-2025", "ls-37-2025", "ls-38-2025", "ls-75-2024"]
 
 
-def test_the_session_page_counts_the_bills_passed_and_a_sitting_lists_the_bills_that_moved(engine: Engine) -> None:
+def test_the_session_page_counts_the_bills_passed_and_a_sitting_lists_the_lok_sabhas_stages(engine: Engine) -> None:
     site = Site(engine, *saved_sessions(), *saved_bills())
     load_sessions(engine, site.client(at("2026-12-18 09:00")))
     load_bills(engine, site.client(READ))
@@ -316,6 +383,19 @@ def test_the_session_page_counts_the_bills_passed_and_a_sitting_lists_the_bills_
     assert [m["stages"] for m in site.get("/sittings/2026-11-30", READ)["bills"]] == [
         [stage("introduced", "LS", "2026-11-30")]
     ] * 3
+    # On 30 Jul 2026 the Lok Sabha passed a Bill from the Rajya Sabha, and the Rajya Sabha
+    # passed LS Bill 139 of 2026: only the Lok Sabha's stage is listed.
+    sitting = site.get("/sittings/2026-07-30", READ)
+    assert [(m["bill"]["slug"], m["stages"]) for m in sitting["bills"]] == [
+        ("rs-lix-2026", [stage("passed", "LS", "2026-07-30")])
+    ]
+    assert sitting["bills_sources"] == [source(RS_BILLS_PAGE, RS)]
+    # On 3 Dec 2026 only the Rajya Sabha passed Bills, and on 6 Aug 2026 LS Bill 150 of
+    # 2026 passed the Lok Sabha the day two others were assented to.
+    assert site.get("/sittings/2026-12-03", READ)["bills"] == []
+    assert [(m["bill"]["slug"], m["stages"]) for m in site.get("/sittings/2026-08-06", READ)["bills"]] == [
+        ("ls-150-2026", [stage("passed", "LS", "2026-08-06")])
+    ]
 
 
 def test_a_bills_list_that_changed_shape_fails_loudly_and_keeps_the_bills_loaded(engine: Engine) -> None:

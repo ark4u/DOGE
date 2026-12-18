@@ -20,11 +20,15 @@ test("A Bill from the Rajya Sabha shows each stage in both Houses with its date 
     "href",
     "/ministries/commerce-and-industry",
   );
-  // The Members loaded name him Piyush Vedprakash Goyal, so this name is not linked.
+  // The Members loaded name him Piyush Vedprakash Goyal: no one has the name the Bill
+  // prints, and he is the only one with its first and last names.
+  await expect(page.getByRole("link", { name: "Piyush Vedprakash Goyal" })).toHaveAttribute(
+    "href",
+    "/people/5551-piyush-vedprakash-goyal",
+  );
   await expect(
     page.getByText("As printed on the Bill as introduced: “Shri Piyush Goyal, Minister of Commerce and Industry”"),
   ).toBeVisible();
-  await expect(page.getByRole("link", { name: "Piyush Goyal" })).toHaveCount(0);
   await expect(page.getByText("Bill text read on 18 Dec 2026, 09:00 IST")).toBeVisible();
 
   const stages = page.getByRole("list").filter({ hasText: "Introduced in the Rajya Sabha" });
