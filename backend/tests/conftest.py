@@ -66,9 +66,9 @@ class Site:
     def client(self, clock: FixedClock) -> SourceClient:
         return SourceClient(self.transport, RawArchive(self.engine), clock, min_interval_seconds=0)
 
-    def get(self, path: str, clock: FixedClock) -> Any:
+    def get(self, path: str, clock: FixedClock, status: int = 200) -> Any:
         response = TestClient(create_app(self.engine, clock)).get(path)
-        assert response.status_code == 200, response.text
+        assert response.status_code == status, response.text
         return response.json()
 
 

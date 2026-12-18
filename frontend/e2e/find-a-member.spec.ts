@@ -17,7 +17,7 @@ test("A citizen searches for their MP by name and opens the Member page", async 
   await expect(page.getByText("MP for Rajahmundry, Andhra Pradesh")).toBeVisible();
   await expect(page.getByText("Bharatiya Janata Party (BJP)")).toBeVisible();
   await expect(page.getByText("as of 18 Dec 2026. Recorded daily since 18 Dec 2026.")).toBeVisible();
-  await expect(page.getByText("14th, 15th, 18th")).toBeVisible();
+  await expect(page.getByText("14th, 15th and 18th")).toBeVisible();
   await expect(page.getByRole("link", { name: "sansad.in profile ↗" })).toHaveAttribute(
     "href",
     "https://sansad.in/ls/members/biography/4022?from=members",

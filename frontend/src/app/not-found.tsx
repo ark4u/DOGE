@@ -1,14 +1,14 @@
 import Link from "next/link";
 import { getMessages } from "@/lib/messages";
-import { Formatted } from "./Formatted";
 
 export default function NotFound() {
   const m = getMessages();
   return (
     <>
-      <h1>{m.notFound.title}</h1>
-      <p className="sub">
-        <Formatted message={m.notFound.body} values={{ find: <Link href="/members">{m.find.title}</Link> }} />
+      <h1 className="title">{m.notFound.title}</h1>
+      <p className="sub">{m.notFound.text}</p>
+      <p className="back">
+        <Link href="/">{m.notFound.home}</Link>
       </p>
     </>
   );

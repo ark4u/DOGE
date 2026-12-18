@@ -5,7 +5,7 @@ import Link from "next/link";
 import type { ConstituencyWithMember, ListSources } from "@/lib/api";
 import { format, getMessages, plural } from "@/lib/messages";
 import { Formatted } from "./Formatted";
-import { SourceLine } from "./SourceLine";
+import { SourceNote } from "./SourceNote";
 
 type Props = { constituencies: ConstituencyWithMember[]; lead: "member" | "constituency" };
 
@@ -49,13 +49,13 @@ export function constituencyCount(total: number, vacant: number): string {
 }
 
 /** The credits under a list of Constituencies: the Member list, and the vacancy list. */
-export function ListSourceLines({ sources }: { sources: ListSources }) {
+export function ListSourceNotes({ sources }: { sources: ListSources }) {
   const m = getMessages();
   return (
     <>
-      <SourceLine source={sources.members} fetchedAt={m.source.membersFetchedAt} />
+      <SourceNote source={sources.members} fetchedAt={m.source.membersFetchedAt} />
       {sources.vacant_constituencies && (
-        <SourceLine source={sources.vacant_constituencies} fetchedAt={m.source.vacanciesFetchedAt} />
+        <SourceNote source={sources.vacant_constituencies} fetchedAt={m.source.vacanciesFetchedAt} />
       )}
     </>
   );

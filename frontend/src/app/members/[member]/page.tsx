@@ -8,7 +8,7 @@ import { findMember } from "@/lib/api";
 import { formatShortDate } from "@/lib/dates";
 import { format, getMessages, list, ordinal } from "@/lib/messages";
 import { Formatted } from "../../Formatted";
-import { SourceLine } from "../../SourceLine";
+import { SourceNote } from "../../SourceNote";
 
 const m = getMessages();
 
@@ -46,7 +46,7 @@ export default async function MemberPage(props: PageProps<"/members/[member]">) 
           )}
         </figure>
         <div>
-          <h1>{member.name}</h1>
+          <h1 className="title">{member.name}</h1>
           <p className="mp-for">
             <Formatted
               message={member.sitting ? m.constituency.mpFor : m.constituency.formerMpFor}
@@ -77,7 +77,7 @@ export default async function MemberPage(props: PageProps<"/members/[member]">) 
           </dl>
         </div>
       </div>
-      <SourceLine source={member.source} fetchedAt={m.source.membersFetchedAt} />
+      <SourceNote source={member.source} fetchedAt={m.source.membersFetchedAt} />
     </>
   );
 }

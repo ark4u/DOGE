@@ -1,0 +1,59 @@
+// A Session: its Sitting periods, the Recesses between them, and its Sittings.
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Fragment } from "react";
+import { findSession } from "@/lib/api";
+import { formatRange, formatShortDay } from "@/lib/dates";
+import { format, getMessages, plural } from "@/lib/messages";
+import { SourceNote } from "../../SourceNote";
+
+export default async function SessionPage({ params }: PageProps<"/sessions/[session]">) {
+  const m = getMessages();
+  const session = await findSession((await params).session);
+  if (!session) notFound();
+
+  const sittings = session.sitting_periods.reduce((total, period) => total + period.sittings.length, 0);
+  return (
+    <>
+      <p className="back">
+        <Link href="/sessions">{m.sessionPage.back}</Link>
+      </p>
+      <h1 className="title">{format(m.session.name, { session: session.session })}</h1>
+      <p className="sub">{formatRange(session.first_date, session.last_date)}</p>
+      <p className="sub">{plural(m.sessions.sittings, sittings)}</p>
+
+      {session.sitting_periods.map((period) => {
+        const recess = session.recesses.find((r) => r.after_sitting_period === period.number);
+        return (
+          <Fragment key={period.number}>
+            <section className="period">
+              <h2>
+                {format(m.sessionPage.sittingPeriod, { number: period.number })}
+                <span>{formatRange(period.first_date, period.last_date)}</span>
+              </h2>
+              <ul className="days">
+                {period.sittings.map((date) => (
+                  <li key={date}>
+                    <Link href={`/sittings/${date}`}>{formatShortDay(date)}</Link>
+                  </li>
+                ))}
+                {period.scheduled.map((date) => (
+                  <li key={date} className="scheduled">
+                    {formatShortDay(date)} <span>{m.sessionPage.scheduled}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            {recess && (
+              <p className="recess">
+                {format(m.sessionPage.recess, { range: formatRange(recess.first_date, recess.last_date) })}
+              </p>
+            )}
+          </Fragment>
+        );
+      })}
+
+      {session.source && <SourceNote source={session.source} />}
+    </>
+  );
+}

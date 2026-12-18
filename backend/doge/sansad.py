@@ -128,10 +128,12 @@ class Fetched[T]:
 
 @dataclass(frozen=True)
 class SessionDates:
-    """One Session's Sitting days, as sansad.in's calendar lists them."""
+    """One Session's Sitting days, as sansad.in's calendar lists them, with the Sitting
+    periods it states (first and last date of each). The two can disagree."""
 
     lok_sabha: int
     session: int
+    periods: tuple[tuple[date, date], ...]
     dates: tuple[date, ...]
 
 
@@ -302,10 +304,19 @@ def _parse_session_dates(url: str, data: Any) -> list[SessionDates]:
                 raise ShapeChanged(url, f"a Lok Sabha entry has no loksabha number or sessions list: {_brief(lok_sabha)}")
         for session in sessions:
             match session:
-                case {"sessionNo": int(session_number), "dates": list(dates)}:
-                    result.append(SessionDates(number, session_number, tuple(_parse_date(url, d) for d in dates)))
+                case {"sessionNo": int(session_number), "sessionPeriod": list(periods), "dates": list(dates)}:
+                    result.append(
+                        SessionDates(
+                            number,
+                            session_number,
+                            tuple(_parse_period(url, p) for p in periods),
+                            tuple(_parse_date(url, d) for d in dates),
+                        )
+                    )
                 case _:
-                    raise ShapeChanged(url, f"a Session entry has no sessionNo or dates list: {_brief(session)}")
+                    raise ShapeChanged(
+                        url, f"a Session entry has no sessionNo, sessionPeriod or dates list: {_brief(session)}"
+                    )
     return result
 
 
@@ -315,6 +326,15 @@ def _parse_date(url: str, text: Any) -> date:
         return datetime.strptime(text, "%d/%m/%Y").date()
     except (TypeError, ValueError) as e:
         raise ShapeChanged(url, f"a Sitting date is not dd/mm/yyyy: {text!r}") from e
+
+
+def _parse_period(url: str, text: Any) -> tuple[date, date]:
+    """A stated Sitting period, written "dd/mm/yyyy to dd/mm/yyyy"."""
+    match text.split(" to ") if isinstance(text, str) else None:
+        case [first, last]:
+            return _parse_date(url, first), _parse_date(url, last)
+        case _:
+            raise ShapeChanged(url, f"a Sitting period is not 'dd/mm/yyyy to dd/mm/yyyy': {text!r}")
 
 
 def _parse_sitting_members(url: str, data: Any) -> list[SittingMember]:

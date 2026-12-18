@@ -52,12 +52,25 @@ MEMBERS = "member"
 VACANT_CONSTITUENCIES = "vacant_constituency"
 
 # A date on which the Lok Sabha is scheduled to sit, according to its official calendar.
+# Its Sitting period is the one in sitting_period whose dates include it.
 sitting_day = Table(
     "sitting_day",
     metadata,
     Column("lok_sabha", SmallInteger, primary_key=True),
     Column("date", Date, primary_key=True),
     Column("session", SmallInteger, nullable=False),
+)
+
+# One continuous stretch of a Session's Sittings. Its dates are the first and last
+# Sitting days in it, which can differ from the period the source states.
+sitting_period = Table(
+    "sitting_period",
+    metadata,
+    Column("lok_sabha", SmallInteger, primary_key=True),
+    Column("session", SmallInteger, primary_key=True),
+    Column("number", SmallInteger, primary_key=True),
+    Column("first_date", Date, nullable=False),
+    Column("last_date", Date, nullable=False),
 )
 
 

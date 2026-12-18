@@ -11,13 +11,6 @@ const longDate = new Intl.DateTimeFormat(m.locale, {
   timeZone: "UTC", // a calendar date from the API, written YYYY-MM-DD, with no time of day
 });
 
-const shortDate = new Intl.DateTimeFormat(m.locale, {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC", // as for longDate
-});
-
 const istTime = new Intl.DateTimeFormat(m.locale, {
   day: "numeric",
   month: "short",
@@ -28,14 +21,42 @@ const istTime = new Intl.DateTimeFormat(m.locale, {
   timeZone: "Asia/Kolkata",
 });
 
+const shortDate = new Intl.DateTimeFormat(m.locale, {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+const shortDay = new Intl.DateTimeFormat(m.locale, {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+});
+
+function calendarDate(isoDate: string): Date {
+  return new Date(`${isoDate}T00:00:00Z`);
+}
+
 /** "2026-12-21" → "Monday, 21 December 2026" */
 export function formatDate(isoDate: string): string {
-  return longDate.format(new Date(`${isoDate}T00:00:00Z`));
+  return longDate.format(calendarDate(isoDate));
+}
+
+/** "2026-12-01" → "Tue, 1 Dec" */
+export function formatShortDay(isoDate: string): string {
+  return shortDay.format(calendarDate(isoDate));
+}
+
+/** ("2026-07-20", "2026-08-13") → "20 Jul – 13 Aug 2026"; ("2026-12-21", "2026-12-30") → "21–30 Dec 2026" */
+export function formatRange(firstDate: string, lastDate: string): string {
+  return shortDate.formatRange(calendarDate(firstDate), calendarDate(lastDate));
 }
 
 /** "2026-12-18" → "18 Dec 2026" */
 export function formatShortDate(isoDate: string): string {
-  return shortDate.format(new Date(`${isoDate}T00:00:00Z`));
+  return shortDate.format(calendarDate(isoDate));
 }
 
 /** "2026-12-18T09:00:00+05:30" → "18 Dec 2026, 09:00 IST" */

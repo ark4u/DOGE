@@ -53,8 +53,10 @@ main,
   padding-inline: 18px;
 }
 
+/* On a narrow phone the nav takes a row of its own rather than overflow. */
 .site-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   padding-block: 14px;
@@ -72,16 +74,121 @@ main,
   font-size: 13px;
 }
 
-/* "Find your MP": the one action in the header (the shell decided on #3). */
-.find {
+.site-header nav {
+  display: flex;
+  align-items: center;
+  gap: 14px;
   margin-left: auto;
-  align-self: center;
+  font-size: 15px;
+}
+
+/* "Find your MP": the header's one action, drawn as a button (the shell decided on #3). */
+.find {
   flex: none;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--card);
   padding: 8px 14px;
   font-size: 14px;
+}
+
+.title {
+  margin: 22px 0 6px;
+  font-size: 28px;
+  font-weight: 780;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.back {
+  margin: 18px 0 0;
+  font-size: 15px;
+}
+
+.rows {
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.rows a {
+  display: block;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 400;
+}
+
+.rows a:hover,
+.rows a:focus-visible {
+  text-decoration: none;
+}
+
+.rows a:hover .row-title,
+.rows a:focus-visible .row-title {
+  text-decoration: underline;
+}
+
+.row-title {
+  display: block;
+  color: var(--link);
+  font-weight: 650;
+}
+
+.row-sub {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.period h2 {
+  margin: 28px 0 10px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.period h2 span {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.days {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+}
+
+.days a,
+.days .scheduled {
+  display: block;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.days .scheduled {
+  border-style: dashed;
+  color: var(--ink-soft);
+}
+
+.days .scheduled span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.recess {
+  margin: 22px 0 0;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 15px;
 }
 
 main {
@@ -130,26 +237,14 @@ main {
   font-size: 13px;
 }
 
-h1 {
-  margin: 20px 0 6px;
-  font-size: 26px;
-  font-weight: 780;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-}
-
-h2 {
+/* A small heading over a list, such as "Or browse by state". */
+.section-title {
   margin: 30px 0 8px;
   color: var(--muted);
   font-size: 12.5px;
   font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-}
-
-.crumb {
-  margin: 14px 0 0;
-  font-size: 14px;
 }
 
 .note {

@@ -4,6 +4,10 @@ database for the web app (ADR 0005), and it takes "now" from an injected clock."
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Sequence
+from itertools import pairwise
+from typing import Any
+
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy import Connection, Engine, Subquery, and_, func, select
@@ -23,6 +27,7 @@ from doge.db import (
     photo,
     record_source,
     sitting_day,
+    sitting_period,
 )
 from doge.search import Searchable, search
 from doge.slugs import slugify
@@ -56,6 +61,54 @@ class Today(BaseModel):
     is_sitting_day: bool
     # The first Sitting day after today, if the calendar has one.
     next_sitting_day: SittingDay | None
+    source: Source | None
+
+
+class SittingPeriod(BaseModel):
+    number: int
+    first_date: dt.date
+    last_date: dt.date
+
+
+class SessionSummary(BaseModel):
+    session: int
+    sitting_periods: list[SittingPeriod]
+    # How many of its Sitting days have been held as Sittings, and how many are still to come.
+    sittings: int
+    scheduled: int
+
+
+class Sessions(BaseModel):
+    # Newest first.
+    sessions: list[SessionSummary]
+    source: Source | None
+
+
+class SittingPeriodDays(SittingPeriod):
+    sittings: list[dt.date]
+    scheduled: list[dt.date]
+
+
+class Sitting(BaseModel):
+    date: dt.date
+    session: int
+    sitting_period: SittingPeriod | None
+    source: Source | None
+
+
+class Recess(BaseModel):
+    after_sitting_period: int
+    first_date: dt.date
+    last_date: dt.date
+
+
+class Session(BaseModel):
+    session: int
+    first_date: dt.date
+    last_date: dt.date
+    sitting_periods: list[SittingPeriodDays]
+    # The gaps between consecutive Sitting periods, in order.
+    recesses: list[Recess]
     source: Source | None
 
 
@@ -158,6 +211,79 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             date=day,
             is_sitting_day=is_sitting_day,
             next_sitting_day=SittingDay(**later[0]._mapping) if later else None,
+            source=source,
+        )
+
+    @app.get("/sessions")
+    def get_sessions() -> Sessions:
+        day = today(clock)
+        with engine.connect() as connection:
+            days = _sitting_days(connection)
+            periods = _sitting_periods(connection)
+            source = _source(connection, SITTING_DAYS)
+        sessions = []
+        for number in sorted({row.session for row in days}, reverse=True):
+            dates = [row.date for row in days if row.session == number]
+            sessions.append(
+                SessionSummary(
+                    session=number,
+                    sitting_periods=[_period(p) for p in periods if p.session == number],
+                    sittings=sum(1 for d in dates if _held(d, day)),
+                    scheduled=sum(1 for d in dates if not _held(d, day)),
+                )
+            )
+        return Sessions(sessions=sessions, source=source)
+
+    @app.get("/sessions/{number}")
+    def get_session(number: int) -> Session:
+        day = today(clock)
+        with engine.connect() as connection:
+            dates = [row.date for row in _sitting_days(connection, number)]
+            periods = _sitting_periods(connection, number)
+            source = _source(connection, SITTING_DAYS)
+        if not dates:
+            raise HTTPException(404, f"Session {number} is not in the {LOK_SABHA}th Lok Sabha's calendar")
+        in_period = [[d for d in dates if _within(d, p)] for p in periods]
+        return Session(
+            session=number,
+            first_date=dates[0],
+            last_date=dates[-1],
+            sitting_periods=[
+                SittingPeriodDays(
+                    number=p.number,
+                    first_date=p.first_date,
+                    last_date=p.last_date,
+                    sittings=[d for d in period_dates if _held(d, day)],
+                    scheduled=[d for d in period_dates if not _held(d, day)],
+                )
+                for p, period_dates in zip(periods, in_period, strict=True)
+            ],
+            recesses=[
+                Recess(
+                    after_sitting_period=before.number,
+                    first_date=before.last_date + dt.timedelta(days=1),
+                    last_date=after.first_date - dt.timedelta(days=1),
+                )
+                for before, after in pairwise(periods)
+                if after.first_date - before.last_date > dt.timedelta(days=1)
+            ],
+            source=source,
+        )
+
+    @app.get("/sittings/{date}")
+    def get_sitting(date: dt.date) -> Sitting:
+        with engine.connect() as connection:
+            row = connection.execute(
+                select(sitting_day.c.session).where(sitting_day.c.lok_sabha == LOK_SABHA, sitting_day.c.date == date)
+            ).first()
+            if row is None or not _held(date, today(clock)):
+                raise HTTPException(404, f"{date} is not a Sitting of the {LOK_SABHA}th Lok Sabha")
+            period = next((p for p in _sitting_periods(connection, row.session) if _within(date, p)), None)
+            source = _source(connection, SITTING_DAYS)
+        return Sitting(
+            date=date,
+            session=row.session,
+            sitting_period=_period(period) if period else None,
             source=source,
         )
 
@@ -271,6 +397,37 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
     return app
 
 
+def _held(date: dt.date, today: dt.date) -> bool:
+    """Whether a Sitting day counts as a Sitting: one the House has met on. The calendar
+    cannot tell whether the House has met yet today, so only earlier days count."""
+    return date < today
+
+
+def _within(date: dt.date, period: Any) -> bool:
+    return bool(period.first_date <= date <= period.last_date)
+
+
+def _period(row: Any) -> SittingPeriod:
+    return SittingPeriod(number=row.number, first_date=row.first_date, last_date=row.last_date)
+
+
+def _sitting_days(connection: Connection, session: int | None = None) -> Sequence[Any]:
+    """The 18th Lok Sabha's Sitting days, of one Session or all, in date order."""
+    query = select(sitting_day.c.session, sitting_day.c.date).where(sitting_day.c.lok_sabha == LOK_SABHA)
+    if session is not None:
+        query = query.where(sitting_day.c.session == session)
+    return connection.execute(query.order_by(sitting_day.c.date)).all()
+
+
+def _sitting_periods(connection: Connection, session: int | None = None) -> Sequence[Any]:
+    """The 18th Lok Sabha's Sitting periods, of one Session or all, in order."""
+    query = select(sitting_period).where(sitting_period.c.lok_sabha == LOK_SABHA)
+    if session is not None:
+        query = query.where(sitting_period.c.session == session)
+    return connection.execute(query.order_by(sitting_period.c.session, sitting_period.c.number)).all()
+
+
+
 def _constituencies(connection: Connection) -> list[ConstituencyWithMember]:
     """Every Constituency with its sitting Member, or none while it is vacant, in order
     of state and then Constituency."""
@@ -334,6 +491,7 @@ def _first_snapshot() -> Subquery:
 
 
 def _source(connection: Connection, record_type: str) -> Source | None:
+    """Where a kind of record was last loaded from, and when."""
     row = connection.execute(select(record_source).where(record_source.c.record_type == record_type)).first()
     return Source(credit=CREDIT, url=row.url, fetched_at=row.fetched_at.astimezone(IST)) if row else None
 

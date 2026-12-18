@@ -14,6 +14,11 @@ export function format(template: string, values: Record<string, string | number>
   );
 }
 
+const locale = getMessages().locale;
+const plurals = new Intl.PluralRules(locale);
+const ordinals = new Intl.PluralRules(locale, { type: "ordinal" });
+const conjunction = new Intl.ListFormat(locale, { type: "conjunction" });
+
 type Forms = { one?: string; two?: string; few?: string; other: string };
 
 function pick(forms: Forms, form: Intl.LDMLPluralRule): string {
@@ -22,16 +27,15 @@ function pick(forms: Forms, form: Intl.LDMLPluralRule): string {
 
 /** Picks a message's plural form for a count, then fills it: {count} is the count. */
 export function plural(forms: Forms, count: number, values: Record<string, string | number> = {}): string {
-  return format(pick(forms, new Intl.PluralRules(getMessages().locale).select(count)), { count, ...values });
+  return format(pick(forms, plurals.select(count)), { count, ...values });
 }
 
 /** 18 → "18th", in the interface language. */
 export function ordinal(n: number): string {
-  const m = getMessages();
-  return format(pick(m.ordinal, new Intl.PluralRules(m.locale, { type: "ordinal" }).select(n)), { n });
+  return format(pick(getMessages().ordinal, ordinals.select(n)), { n });
 }
 
-/** ["14th", "15th", "18th"] → "14th, 15th, 18th", in the interface language. */
+/** ["a", "b", "c"] → "a, b and c" */
 export function list(items: string[]): string {
-  return new Intl.ListFormat(getMessages().locale, { style: "short", type: "unit" }).format(items);
+  return conjunction.format(items);
 }

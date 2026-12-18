@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getStates, search } from "@/lib/api";
 import { format, getMessages, plural } from "@/lib/messages";
-import { ConstituencyList, ListSourceLines, constituencyCount } from "../ConstituencyList";
+import { ConstituencyList, ListSourceNotes, constituencyCount } from "../ConstituencyList";
 
 const m = getMessages();
 
@@ -18,14 +18,14 @@ export default async function FindPage(props: PageProps<"/members">) {
   if (!states.sources) {
     return (
       <>
-        <h1>{m.find.title}</h1>
+        <h1 className="title">{m.find.title}</h1>
         <p className="sub">{m.find.notLoaded}</p>
       </>
     );
   }
   return (
     <>
-      <h1>{m.find.title}</h1>
+      <h1 className="title">{m.find.title}</h1>
       <form className="search" action="/members" method="get" role="search">
         <label htmlFor="q">{m.find.label}</label>
         <div>
@@ -51,7 +51,7 @@ export default async function FindPage(props: PageProps<"/members">) {
         </section>
       )}
 
-      <h2 id="states">{m.find.browse}</h2>
+      <h2 id="states" className="section-title">{m.find.browse}</h2>
       <ul className="list states">
         {states.states.map((state) => (
           <li key={state.slug}>
@@ -61,7 +61,7 @@ export default async function FindPage(props: PageProps<"/members">) {
         ))}
       </ul>
 
-      <ListSourceLines sources={states.sources} />
+      <ListSourceNotes sources={states.sources} />
     </>
   );
 }

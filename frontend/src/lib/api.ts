@@ -10,6 +10,29 @@ export type Today = {
   source: Source | null;
 };
 
+export type SittingPeriod = { number: number; first_date: string; last_date: string };
+export type SessionSummary = {
+  session: number;
+  sitting_periods: SittingPeriod[];
+  sittings: number;
+  scheduled: number;
+};
+export type Sessions = { sessions: SessionSummary[]; source: Source | null };
+export type Session = {
+  session: number;
+  first_date: string;
+  last_date: string;
+  sitting_periods: (SittingPeriod & { sittings: string[]; scheduled: string[] })[];
+  recesses: { after_sitting_period: number; first_date: string; last_date: string }[];
+  source: Source | null;
+};
+export type Sitting = {
+  date: string;
+  session: number;
+  sitting_period: SittingPeriod | null;
+  source: Source | null;
+};
+
 export type Party = { name: string; short_name: string };
 export type Constituency = { name: string; state: string; state_slug: string };
 export type MemberBrief = { slug: string; name: string; party: Party };
@@ -43,16 +66,14 @@ export function apiUrl(): string {
   return process.env.API_URL ?? "http://localhost:8000";
 }
 
-async function ask(path: string): Promise<Response> {
+/** The API's answer for a path, or null when it has no such record (404) or the path is malformed (422). */
+async function find<T>(path: string): Promise<T | null> {
   // Render at request time: the answer depends on today's date and the latest load.
   await connection();
-  return fetch(`${apiUrl()}${path}`);
-}
-
-/** The answer, or null when there is no such thing (404). */
-async function find<T>(path: string): Promise<T | null> {
-  const response = await ask(path);
-  if (response.status === 404) return null;
+  const response = await fetch(`${apiUrl()}${path}`);
+  if (response.status === 404 || response.status === 422) {
+    return null;
+  }
   if (!response.ok) {
     throw new Error(`The read API answered ${response.status} for ${path}`);
   }
@@ -60,15 +81,27 @@ async function find<T>(path: string): Promise<T | null> {
 }
 
 async function get<T>(path: string): Promise<T> {
-  const answer = await find<T>(path);
-  if (answer === null) {
-    throw new Error(`The read API answered 404 for ${path}`);
+  const found = await find<T>(path);
+  if (found === null) {
+    throw new Error(`The read API has nothing at ${path}`);
   }
-  return answer;
+  return found;
 }
 
 export function getToday(): Promise<Today> {
   return get<Today>("/today");
+}
+
+export function getSessions(): Promise<Sessions> {
+  return get<Sessions>("/sessions");
+}
+
+export function findSession(session: string): Promise<Session | null> {
+  return find<Session>(`/sessions/${encodeURIComponent(session)}`);
+}
+
+export function findSitting(date: string): Promise<Sitting | null> {
+  return find<Sitting>(`/sittings/${encodeURIComponent(date)}`);
 }
 
 export function search(query: string): Promise<Search> {

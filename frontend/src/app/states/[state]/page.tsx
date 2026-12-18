@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { findState } from "@/lib/api";
 import { getMessages } from "@/lib/messages";
-import { ConstituencyList, ListSourceLines, constituencyCount } from "../../ConstituencyList";
+import { ConstituencyList, ListSourceNotes, constituencyCount } from "../../ConstituencyList";
 
 const m = getMessages();
 
@@ -20,13 +20,13 @@ export default async function StatePage(props: PageProps<"/states/[state]">) {
   const vacant = state.constituencies.filter((c) => c.member === null).length;
   return (
     <>
-      <p className="crumb">
+      <p className="back">
         <Link href="/members#states">{m.state.allStates}</Link>
       </p>
-      <h1>{state.name}</h1>
+      <h1 className="title">{state.name}</h1>
       <p className="sub">{constituencyCount(state.constituencies.length, vacant)}</p>
       <ConstituencyList constituencies={state.constituencies} lead="constituency" />
-      {state.sources && <ListSourceLines sources={state.sources} />}
+      {state.sources && <ListSourceNotes sources={state.sources} />}
     </>
   );
 }
