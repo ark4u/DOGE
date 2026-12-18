@@ -1,6 +1,7 @@
 // A Ministry's page: the Ministers who answer for it today, most senior first, each since
-// the date the official record gives; then the Questions put to it and answered, counted
-// by Session, with one Session's listed: the latest, or the one chosen.
+// the date the official record gives, and its Government Bills; then the Questions put to
+// it and answered, counted by Session, with one Session's listed: the latest, or the one
+// chosen.
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -8,6 +9,7 @@ import { findMinistry } from "@/lib/api";
 import { formatShortDate } from "@/lib/dates";
 import { format, getMessages, pluralCount } from "@/lib/messages";
 import { officePeriod, officeTitle } from "@/lib/offices";
+import { BillList, BillSources } from "../../BillList";
 import { QuestionList } from "../../QuestionList";
 import { SourceNote } from "../../SourceNote";
 
@@ -53,7 +55,9 @@ export default async function MinistryPage(props: PageProps<"/ministries/[minist
       ) : (
         <p className="sub">{m.ministries.nobody}</p>
       )}
+      {ministry.bills.length > 0 && <BillList title={m.ministry.bills} bills={ministry.bills} />}
       {ministry.source && <SourceNote source={ministry.source} fetchedAt={m.source.councilFetchedAt} />}
+      {ministry.bills.length > 0 && <BillSources sources={ministry.bills_sources} />}
 
       <section className="figure">
         <h2 className="section-title">{m.questions.ministryTitle}</h2>

@@ -188,6 +188,9 @@ def test_the_member_page_gives_the_register_entry_credited_to_its_source(engine:
         },
         "person_slug": "4022-d-purandeswari",
         "offices": [],
+        # The Bills are not loaded.
+        "private_members_bills": [],
+        "bills_sources": [],
         # Before the attendance step runs, there is no Attendance and no time in the House.
         "time_in_house": None,
         "attendance": None,

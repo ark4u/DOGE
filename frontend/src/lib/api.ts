@@ -31,6 +31,9 @@ export type Session = {
   debates_source: Source | null;
   // How many Questions were answered in it; null until Questions are loaded.
   questions: (QuestionCounts & QuestionsSource) | null;
+  // The Bills the Lok Sabha passed during the Session, in the order it passed them.
+  bills_passed: BillBrief[];
+  bills_sources: Source[];
 };
 // The register's codes, in the order of its legend.
 export const attendanceCodes = ["S", "S*", "S#", "NS", "NS@", "NR"] as const;
@@ -51,11 +54,70 @@ export type Sitting = {
   sitting_period: SittingPeriod | null;
   source: Source | null;
   debates_source: Source | null;
+  // The Bills introduced in or passed by the Lok Sabha that day, with those stages;
+  // the Rajya Sabha's stages and assent are on each Bill's page.
+  bills: { bill: BillBrief; stages: BillStage[] }[];
+  bills_sources: Source[];
   // Every Member in the day's attendance list; null until it is loaded and published.
   attendance: SittingAttendance | null;
   // The Questions answered that day; null until Questions are loaded.
   questions: SittingQuestions | null;
 };
+
+// "LS" is the Lok Sabha, "RS" the Rajya Sabha.
+export type House = "LS" | "RS";
+export type BillKind = "government" | "private_member";
+// The Bills list's own words; null when its entries disagree and the Bill's dates do not settle them.
+export type BillStatus =
+  | "pending"
+  | "passed"
+  | "assented"
+  | "withdrawn"
+  | "negatived"
+  | "removed"
+  | "lapsed"
+  | "repealed"
+  | "part_discussed";
+export type BillBrief = {
+  slug: string;
+  // The House it was introduced in, which numbers it: "158" in the Lok Sabha, "LIV" in the Rajya Sabha.
+  house: House;
+  number: string;
+  year: number;
+  title: string;
+  kind: BillKind;
+  status: BillStatus | null;
+  introduced_date: string;
+};
+// house is null for the President's assent; date is null until reached, or when the source gives none.
+export type BillStage = { stage: "introduced" | "passed" | "assented"; house: House | null; date: string | null };
+export type BillDocumentKind =
+  | "as_introduced"
+  | "as_passed_by_lok_sabha"
+  | "as_passed_by_rajya_sabha"
+  | "as_passed_by_both_houses"
+  | "errata"
+  | "committee_report"
+  | "gazette"
+  | "synopsis";
+// The Minister or Member in charge, as the source names them, and the Person that name matched (if exactly one).
+export type InCharge = {
+  as_given: string;
+  person: PersonBrief | null;
+  member_slug: string | null;
+  source: Source;
+};
+export type Bill = BillBrief & {
+  category: string | null;
+  ministry: MinistryBrief | null;
+  ministry_as_given: string | null;
+  in_charge: InCharge | null;
+  stages: BillStage[];
+  act: { number: string; year: number | null } | null;
+  documents: { kind: BillDocumentKind; url: string }[];
+  source: Source;
+};
+export type Bills = { bills: BillBrief[]; sources: Source[] };
 
 export type Party = { name: string; short_name: string };
 export type Constituency = { name: string; state: string; state_slug: string; slug: string };
@@ -119,6 +181,8 @@ export type Member = {
   source: Source;
   person_slug: string;
   offices: Office[];
+  private_members_bills: BillBrief[];
+  bills_sources: Source[];
   time_in_house: TimeInHouse | null;
   attendance: MemberAttendance | null;
   questions: MemberQuestions | null;
@@ -151,12 +215,15 @@ export type Membership = { slug: string; lok_sabha: number; constituency: Consti
 export type Person = {
   slug: string;
   name: string;
-  house: "LS" | "RS";
+  house: House;
   photo: Source | null;
   memberships: Membership[];
   offices: Office[];
   profile_url: string;
   source: Source | null;
+  // Government Bills as Minister, Private Member's Bills as a Member.
+  bills_in_charge: BillBrief[];
+  bills_sources: Source[];
 };
 
 export type QuestionType = "STARRED" | "UNSTARRED";
@@ -217,7 +284,11 @@ export type PersonBrief = { slug: string; name: string };
 export type MinistryHolder = { person: PersonBrief; level: MinisterLevel; first_date: string; source: Source };
 // Its Ministers today, most senior level first; the source is the Council of Ministers list.
 export type Ministry = { slug: string; name: string; ministers: MinistryHolder[]; source: Source | null };
-export type MinistryPage = Ministry & { questions: MinistryQuestions | null };
+export type MinistryPage = Ministry & {
+  bills: BillBrief[];
+  bills_sources: Source[];
+  questions: MinistryQuestions | null;
+};
 export type Ministries = { ministries: Ministry[]; source: Source | null };
 
 export function apiUrl(): string {
@@ -298,4 +369,12 @@ export function findMinistry(slug: string, session?: string): Promise<MinistryPa
 
 export function findQuestion(slug: string): Promise<Question | null> {
   return find<Question>(`/questions/${encodeURIComponent(slug)}`);
+}
+
+export function getBills(): Promise<Bills> {
+  return get<Bills>("/bills");
+}
+
+export function findBill(slug: string): Promise<Bill | null> {
+  return find<Bill>(`/bills/${encodeURIComponent(slug)}`);
 }

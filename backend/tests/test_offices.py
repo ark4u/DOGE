@@ -188,6 +188,9 @@ def test_a_ministry_page_names_its_ministers_today(engine: Engine) -> None:
             },
         ],
         "source": council,
+        # The Bills are not loaded.
+        "bills": [],
+        "bills_sources": [],
         # Questions come with the questions step.
         "questions": None,
     }
@@ -240,6 +243,9 @@ def test_a_rajya_sabha_minister_gets_a_person_page_with_no_record(engine: Engine
         ],
         "profile_url": "https://sansad.in/rs/members/biography/2288",
         "source": source("https://sansad.in/ls/members/in-council-of-ministers"),
+        # The Bills are not loaded.
+        "bills_in_charge": [],
+        "bills_sources": [],
     }
     photo = TestClient(create_app(engine, FETCHED)).get("/people/rs-2288/photo")
     assert photo.status_code == 200
