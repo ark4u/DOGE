@@ -261,7 +261,8 @@ def main() -> None:
     transport: Transport = (
         ReplayTransport([SavedResponse.from_file(path) for path in args.replay]) if args.replay else HttpTransport()
     )
-    client = SourceClient(transport, RawArchive(engine), clock)
+    # Saved responses ask nothing of sansad.in, so a replay need not wait between them.
+    client = SourceClient(transport, RawArchive(engine), clock, min_interval_seconds=0 if args.replay else 2.0)
     for step in args.steps or STEPS:
         load, what = STEPS[step]
         print(f"Loaded {load(engine, client)} {what}.")
