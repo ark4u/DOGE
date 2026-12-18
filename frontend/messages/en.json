@@ -15,11 +15,33 @@
   },
   "today": {
     "question": "Is the Lok Sabha sitting today?",
-    "yes": "Yes, today is a Sitting day.",
-    "no": "No, today is not a Sitting day.",
-    "calendarNote": "{date}. This comes from the official calendar, which cannot tell whether the House is sitting at this moment.",
+    "answers": {
+      "sitting_day": "Yes, today is a Sitting day.",
+      "no_sitting": "No. Session {session} is underway, but the House does not sit today.",
+      "recess": "No. Session {session} is in a Recess.",
+      "outside_session": "No. No Session is underway."
+    },
+    "sittingDay": "Sitting day {number} of {of}",
+    "period": "Sitting period {number}, {range}",
+    "recess": "The Recess runs {range}, between its Sitting periods {before} and {after}.",
+    "calendarNote": "This comes from the official calendar, which cannot tell whether the House is sitting at this moment.",
+    "watch": "Watch Sansad TV 1",
+    "watchTitle": "Sansad TV 1, live",
+    "watchNote": "Sansad TV 1 is the Lok Sabha’s channel; while the House is not sitting it shows other programmes. The video plays from YouTube, which may set cookies, and loads only when you tap it.",
+    "plannedQuestion": "What is planned for today?",
+    "saidQuestion": "What has been said so far?",
+    "saidNote": "The uncorrected debates, published hour by hour once each hour’s text is ready. The House can adjourn at any time, so some hours may have none.",
     "nextQuestion": "When does it sit next?",
-    "noneScheduled": "No more Sitting days are scheduled yet.",
+    "daysAway": {
+      "one": "Tomorrow",
+      "other": "In {count} days"
+    },
+    "nextSession": "Session {session}: {range}",
+    "firstSitting": "First Sitting day: {date} · {away}",
+    "noneAnnounced": "The next Session’s Sitting days are not announced yet.",
+    "knownQuestion": "What do we know so far?",
+    "nothingYet": "Nothing is published for it yet, as of {time}.",
+    "notChecked": "Its papers have not been checked yet.",
     "notLoaded": "The official calendar has not been loaded yet, so we cannot say."
   },
   "sessions": {
@@ -111,7 +133,10 @@
     "membersFetchedAt": "Member list as fetched on {time}",
     "vacanciesFetchedAt": "Vacant Constituencies as fetched on {time}",
     "councilFetchedAt": "Council of Ministers as fetched on {time}",
-    "debatesFetchedAt": "Debates as fetched on {time}"
+    "debatesFetchedAt": "Debates as fetched on {time}",
+    "papersFetchedAt": "Day’s papers as fetched on {time}",
+    "uncorrectedFetchedAt": "Uncorrected debates as fetched on {time}",
+    "videoFetchedAt": "Sansad TV 1’s address from sansad.in’s settings, as fetched on {time}"
   },
   "footer": {
     "credit": "Data from the Lok Sabha Secretariat (sansad.in), credited and linked on every item. Non-commercial: no ads, trackers or cookies.",
@@ -201,5 +226,27 @@
       "NR": "Not required to sign"
     },
     "dayFetchedAt": "Attendance list as fetched on {time}"
+  },
+  "papers": {
+    "kinds": {
+      "list_of_business": "List of Business",
+      "revised_list_of_business": "Revised List of Business",
+      "supplementary_list_of_business": "Supplementary List of Business {number}",
+      "bulletin_1": "Bulletin Part I",
+      "bulletin_2": "Bulletin Part II"
+    },
+    "firstSeen": "First seen {time}",
+    "replaced": "First seen {time}; replaced by a new file {replaced}",
+    "waiting": "Not published yet, as of {time}",
+    "hour": "{starts}–{ends}",
+    "hourWaiting": "{starts}–{ends}, not yet",
+    "fullDay": "Full day",
+    "title": "Official papers",
+    "debatesTitle": "Uncorrected debates",
+    "notCollected": "This Sitting’s papers were not collected here. sansad.in lists each day’s papers in its {calendar}.",
+    "calendar": "calendar",
+    "noDebates": "No uncorrected debate of it is published yet, as of {time}.",
+    "debatesNotChecked": "Its uncorrected debates have not been checked yet.",
+    "seen": "seen {time}"
   }
 }

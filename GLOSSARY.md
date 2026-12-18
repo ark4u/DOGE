@@ -93,6 +93,13 @@ A question put to a Ministry by one or more Members, together with the answering
 **Debates**:
 The Lok Sabha Secretariat's transcript of what is said at each Sitting, released the next day. The dates with Debates are the days the House sat; the calendar's Sitting days are only the plan.
 
+**Uncorrected debate**:
+The floor version of one hour of a Sitting's Debates, published as a PDF hour by hour during the day, and later one for the full day; Members' corrections come only in the final Debates.
+
+**Day paper**:
+One of a Sitting day's official papers, linked and never copied (ADR 0004): its List of Business (with any revised and supplementary lists), its Bulletins Part I and II, and its uncorrected debates. Each is shown with the time it was first seen, which is when it was found published, not when it was written.
+_Avoid_: document (for these papers)
+
 **Debate participation**:
 A Member taking part in one item of business during a Sitting, such as a Bill debate, a Zero Hour matter or a Rule 377 matter; counted once per item.
 

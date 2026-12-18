@@ -232,8 +232,17 @@ def test_a_sitting_shows_its_date_session_and_sitting_period(engine: Engine) -> 
             "url": DEBATES_PAGE,
             "fetched_at": "2026-12-18T09:00:00+05:30",
         },
-        # Its attendance list comes with the attendance step.
+        # Its attendance list comes with the attendance step, and its papers with the papers step.
         "attendance": None,
+        "papers": {
+            "date": "2025-03-10",
+            "papers": [],
+            "waiting": ["list_of_business", "bulletin_1", "bulletin_2"],
+            "debates": [],
+            "full_day_debate": None,
+            "source": None,
+            "debates_source": None,
+        },
     }
 
 

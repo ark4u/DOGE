@@ -211,8 +211,131 @@ main {
   letter-spacing: -0.02em;
 }
 
+.answer.yes {
+  color: var(--link);
+}
+
 .answer.next {
   font-size: 26px;
+}
+
+/* Sansad TV 1: a tap target until tapped, then YouTube's player (it loads only then). */
+.video {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 18px;
+  aspect-ratio: 16 / 9;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #1b2a3a, #2e4057);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 650;
+  overflow: hidden;
+}
+
+.video:hover,
+.video:focus-visible {
+  text-decoration: none;
+}
+
+.video iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.play {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: #fff;
+  color: #1b2a3a;
+  font-size: 20px;
+}
+
+.video + .note {
+  margin-top: 8px;
+}
+
+/* A day's papers: each a large link button with when it was first seen; a paper not yet
+   published is a dashed, greyed button. */
+.papers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.btn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 13px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.btn small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 450;
+}
+
+.btn .go {
+  color: var(--link);
+  font-size: 20px;
+}
+
+.btn.wait {
+  border-style: dashed;
+  background: #f4f5f8;
+  color: #7d8596;
+}
+
+/* Uncorrected debates: one small button per hour; an hour not yet published is greyed out. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  display: block;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: #e6f2f2;
+  color: #0b5555;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.chip small {
+  display: block;
+  font-size: 12px;
+  font-weight: 450;
+}
+
+.chip.wait {
+  background: #f1f2f5;
+  color: #8a92a3;
+  font-weight: 500;
+}
+
+.chips + .note {
+  margin-top: 8px;
 }
 
 .sub {

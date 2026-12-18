@@ -286,6 +286,48 @@ class OfficePage(StrEnum):
         return f"{SANSAD}/ls/about/{self.value}"
 
 
+class PaperKind(StrEnum):
+    """The official papers of a Sitting day that DOGE links to (ADR 0004), each a PDF the
+    Lok Sabha Secretariat publishes."""
+
+    LIST_OF_BUSINESS = "list_of_business"
+    REVISED_LIST_OF_BUSINESS = "revised_list_of_business"
+    SUPPLEMENTARY_LIST_OF_BUSINESS = "supplementary_list_of_business"
+    BULLETIN_1 = "bulletin_1"
+    BULLETIN_2 = "bulletin_2"
+    # The floor version of an hour of the day's debates, or of the full day.
+    UNCORRECTED_DEBATE = "uncorrected_debate"
+
+
+# The `part` of a day's uncorrected debate that covers the whole day, not one hour.
+FULL_DAY = "full_day"
+
+
+@dataclass(frozen=True)
+class DayPaper:
+    """One of a day's papers: its kind, which one of that kind (`part`: a supplementary
+    List of Business's number, an uncorrected debate's hour written "11:00-12:00" or
+    FULL_DAY, else empty), and the address of the PDF."""
+
+    kind: PaperKind
+    part: str
+    url: str
+
+
+@dataclass(frozen=True)
+class LiveVideo:
+    """A House's live video, at the address its sansad.in settings give, and when that
+    setting was last changed there."""
+
+    url: str
+    updated_at: datetime | None
+
+
+# The Lok Sabha's home page on sansad.in. Its page data carries the site's settings for
+# each House, among them the address of its live video (Sansad TV 1 for the Lok Sabha).
+LOK_SABHA_HOME = f"{SANSAD}/ls"
+
+
 def profile_url(house: House, number: int) -> str:
     """A member's official sansad.in profile, with their position history and their
     contact details (ADR 0004)."""
@@ -344,6 +386,19 @@ POSITION_FIELDS = frozenset({"period", "positionHeld", "position", "createdAt", 
 OFFICE_PAGE_FIELDS = frozenset(
     {"props", "pageProps", "page", "buildId", "present", "former", "mpsno", "name", "officerType", "period", "remarks"}
 )
+
+# The fields of the Lok Sabha home page's data that DOGE keeps: the settings of each
+# assembly sansad.in lists (both Houses, and the state assemblies), which name it, its
+# locale, its address and its live video. The page's other data, such as the Speaker's
+# profile, is not kept.
+HOME_PAGE_FIELDS = frozenset(
+    {"props", "pageProps", "page", "buildId", "sansad", "id", "attributes", "assembly", "locale", "url"}
+    | {"liveStreamingUrl", "updatedAt"}
+)
+
+# The live video addresses DOGE embeds: YouTube's player, for one video. Anything else
+# in the setting is a change to look at, not something to put in a page.
+_EMBED = re.compile(r"https://www\.youtube(?:-nocookie)?\.com/embed/[A-Za-z0-9_-]{6,}(?:\?[^\s\"'<>]*)?")
 
 
 class SourceClient:
@@ -424,6 +479,35 @@ class SourceClient:
         if data is None:
             raise ShapeChanged(page.url, "the page carries no page data")
         return Fetched(page.url, fetched.fetched_at, _parse_office_holders(page.url, data))
+
+    def day_papers(self, day: date) -> Fetched[list[DayPaper]]:
+        """The Lok Sabha's Lists of Business (with any revised and supplementary lists) and
+        its Bulletins Part I and II for a day, as far as they are published, from the
+        calendar of papers on sansad.in's home page."""
+        params: dict[str, str | int] = {"month": day.month, "year": day.year, "day": day.day, "locale": "en"}
+        fetched = self._get_json("/api_ls/ppHome/DailyCalendar", params)
+        return Fetched(fetched.url, fetched.fetched_at, _parse_day_papers(fetched.url, fetched.value, day))
+
+    def uncorrected_debates(self, session: int, day: date) -> Fetched[list[DayPaper]]:
+        """A Sitting's uncorrected debates published so far: one PDF per hour of the
+        Sitting, and later one for the full day."""
+        params: dict[str, str | int] = {
+            "lsno": LOK_SABHA,
+            "sessionNo": session,
+            "debateDate": day.strftime("%d/%m/%Y"),
+            "locale": "en",
+        }
+        fetched = self._get_json("/api_ls/debate/uncorrected-debate-pdfs", params)
+        return Fetched(fetched.url, fetched.fetched_at, _parse_uncorrected_debates(fetched.url, fetched.value))
+
+    def live_video(self) -> Fetched[LiveVideo]:
+        """The Lok Sabha's live video (Sansad TV 1), at the address sansad.in's own
+        settings give and its home page embeds."""
+        fetched = self._fetch(LOK_SABHA_HOME, partial(_cut_down_page, keep=HOME_PAGE_FIELDS))
+        data = _page_data(fetched.value)
+        if data is None:
+            raise ShapeChanged(LOK_SABHA_HOME, "the page carries no page data")
+        return Fetched(LOK_SABHA_HOME, fetched.fetched_at, _parse_live_video(LOK_SABHA_HOME, data))
 
     def photo(self, url: str) -> Fetched[Photo]:
         """An official Member photo, at the address the Member list gives for it."""
@@ -710,6 +794,135 @@ def _parse_office_holder(url: str, entry: Any) -> OfficeHolder:
     if not isinstance(remarks, str | None):
         raise ShapeChanged(url, f"holder {number}'s remarks are not text")
     return OfficeHolder(number, _tidy(name) if name else None, period or "", _tidy(remarks) if remarks else None)
+
+
+# The calendar of papers names each List of Business by a type: "N" the list itself, "R"
+# the revised list, and "S1", "S2", ... the supplementary lists.
+_SUPPLEMENTARY = re.compile(r"S([1-9][0-9]?)")
+
+
+def _parse_day_papers(url: str, data: Any, day: date) -> list[DayPaper]:
+    """A day's Lists of Business and Bulletins from the calendar of papers. Its other
+    papers (question lists, the synopsis, papers to be laid) are not read. A paper not
+    yet published is listed without an address, or not at all."""
+    match data:
+        case {
+            "listOfBusinessUrls": list() | None as lists,
+            "bulletin1Url": dict() | None as bulletin_1,
+            "bulletin2Url": dict() | None as bulletin_2,
+        }:
+            pass
+        case _:
+            raise ShapeChanged(url, f"expected listOfBusinessUrls, bulletin1Url and bulletin2Url: {_brief(data)}")
+    papers = []
+    for entry in lists or []:
+        match entry:
+            case {"type": str(code), "url": str() | None as link}:
+                pass
+            case _:
+                raise ShapeChanged(url, f"a List of Business lacks a type or url: {_brief(entry)}")
+        code = code.strip().upper()
+        if code == "N":
+            kind, part = PaperKind.LIST_OF_BUSINESS, ""
+        elif code == "R":
+            kind, part = PaperKind.REVISED_LIST_OF_BUSINESS, ""
+        elif supplementary := _SUPPLEMENTARY.fullmatch(code):
+            kind, part = PaperKind.SUPPLEMENTARY_LIST_OF_BUSINESS, supplementary.group(1)
+        else:
+            raise ShapeChanged(url, f"a List of Business has a type the loader does not know: {code!r}")
+        if link and link.strip():
+            papers.append(_day_paper(url, day, kind, part, link, entry.get("date")))
+    for kind, entry in ((PaperKind.BULLETIN_1, bulletin_1), (PaperKind.BULLETIN_2, bulletin_2)):
+        link = entry.get("url") if entry is not None else None
+        if link is not None and not isinstance(link, str):
+            raise ShapeChanged(url, f"the {kind} url is not text")
+        if entry is not None and link and link.strip():
+            papers.append(_day_paper(url, day, kind, "", link, entry.get("date")))
+    return _unique(url, papers)
+
+
+def _day_paper(url: str, day: date, kind: PaperKind, part: str, link: str, dated: Any) -> DayPaper:
+    """A paper from the calendar of papers, checked to be the day's own and on sansad.in."""
+    if dated is not None and _parse_date(url, dated) != day:
+        raise ShapeChanged(url, f"the papers of {day} include a {kind} dated {dated!r}")
+    return DayPaper(kind, part, _sansad_link(url, link))
+
+
+def _sansad_link(url: str, link: str) -> str:
+    """A paper's address, which DOGE links to: it must be on sansad.in."""
+    link = link.strip()
+    if not link.startswith(SANSAD + "/"):
+        raise ShapeChanged(url, f"a paper's address is not on sansad.in: {link!r}")
+    return link
+
+
+# An uncorrected debate's hour, as its file is named: "11:00AM to 12:00PM".
+_DEBATE_HOUR = re.compile(r"(\d{1,2}:\d{2}\s*[AP]M)\s+to\s+(\d{1,2}:\d{2}\s*[AP]M)", re.I)
+
+
+def _parse_uncorrected_debates(url: str, data: Any) -> list[DayPaper]:
+    if not isinstance(data, list):
+        raise ShapeChanged(url, "expected a list of uncorrected debates")
+    papers = []
+    for entry in data:
+        match entry:
+            case {"fileName": str(name), "fileUrl": str() | None as link}:
+                pass
+            case _:
+                raise ShapeChanged(url, f"an uncorrected debate lacks a fileName or fileUrl: {_brief(entry)}")
+        if link and link.strip():
+            papers.append(DayPaper(PaperKind.UNCORRECTED_DEBATE, _debate_part(url, name), _sansad_link(url, link)))
+    return _unique(url, papers)
+
+
+def _debate_part(url: str, name: str) -> str:
+    """ "Full Day" → FULL_DAY; "12:00PM to 1:00PM" → "12:00-13:00"."""
+    name = _tidy(name)
+    if name.lower() == "full day":
+        return FULL_DAY
+    hour = _DEBATE_HOUR.fullmatch(name)
+    if hour is None:
+        raise ShapeChanged(url, f"an uncorrected debate is neither 'Full Day' nor an hour such as '11:00AM to 12:00PM': {name!r}")
+    starts, ends = (datetime.strptime(text.replace(" ", "").upper(), "%I:%M%p").time() for text in hour.groups())
+    return f"{starts:%H:%M}-{ends:%H:%M}"
+
+
+def _unique(url: str, papers: list[DayPaper]) -> list[DayPaper]:
+    """The papers, each once: a paper listed twice must be listed the same way."""
+    found: dict[tuple[PaperKind, str], DayPaper] = {}
+    for paper in papers:
+        if found.setdefault((paper.kind, paper.part), paper) != paper:
+            what = f"{paper.kind} {paper.part}" if paper.part else paper.kind
+            raise ShapeChanged(url, f"two different files are listed as {what}")
+    return list(found.values())
+
+
+def _parse_live_video(url: str, data: Any) -> LiveVideo:
+    """The Lok Sabha's live video from the settings in its home page's data: the English
+    entry for the Lok Sabha, as the page itself picks it."""
+    match data:
+        case {"props": {"pageProps": {"sansad": list(entries)}}}:
+            pass
+        case _:
+            raise ShapeChanged(url, "the page data has no settings for the Houses (props.pageProps.sansad)")
+    found = [
+        entry["attributes"]
+        for entry in entries
+        if isinstance(entry, dict)
+        and isinstance(entry.get("attributes"), dict)
+        and entry["attributes"].get("assembly") == "Lok Sabha"
+        and entry["attributes"].get("locale") == "en"
+    ]
+    if len(found) != 1:
+        raise ShapeChanged(url, f"the settings name the Lok Sabha (in English) {len(found)} times, not once")
+    link, updated = found[0].get("liveStreamingUrl"), found[0].get("updatedAt")
+    if not isinstance(link, str) or not _EMBED.fullmatch(link.strip()):
+        raise ShapeChanged(url, f"the Lok Sabha's live video is not a YouTube embed: {link!r}")
+    try:
+        updated_at = datetime.fromisoformat(updated) if isinstance(updated, str) else None
+    except ValueError as e:
+        raise ShapeChanged(url, f"the Lok Sabha's settings have an updatedAt that is not a time: {updated!r}") from e
+    return LiveVideo(link.strip(), updated_at)
 
 
 def _without_title(name: str) -> str:

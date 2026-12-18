@@ -20,6 +20,7 @@ from doge import LOK_SABHA
 from doge.clock import IST, Clock, today
 from doge.db import (
     ATTENDANCE_SOURCES,
+    LIVE_VIDEO,
     MEMBERS,
     MINISTERS,
     SITTING_DAYS,
@@ -27,7 +28,10 @@ from doge.db import (
     attendance,
     attendance_source,
     constituency,
+    day_paper,
+    day_papers_source,
     debate_dates_source,
+    live_video,
     member,
     ministry,
     office,
@@ -40,12 +44,14 @@ from doge.db import (
     sitting,
     sitting_day,
     sitting_period,
+    uncorrected_debates_source,
 )
 from doge.offices import MinisterLevel, OfficeKind
 from doge.record import Attendance, HeldOffice, count_attendance, held_offices, house_average, not_required_while
-from doge.sansad import SANSAD, AttendanceCode, House, profile_url
+from doge.sansad import FULL_DAY, SANSAD, AttendanceCode, House, PaperKind, profile_url
 from doge.search import Searchable, search
 from doge.slugs import slugify
+from doge.today import DayState, classify, read_calendar
 
 CREDIT = "Lok Sabha Secretariat"
 RAJYA_SABHA_CREDIT = "Rajya Sabha Secretariat"
@@ -65,25 +71,10 @@ ATTENDANCE_PAGE = "https://sansad.in/ls/members/attendance"
 SENIORITY = list(MinisterLevel)
 
 
-class SittingDay(BaseModel):
-    date: dt.date
-    lok_sabha: int
-    session: int
-
-
 class Source(BaseModel):
     credit: str
     url: str
     fetched_at: dt.datetime
-
-
-class Today(BaseModel):
-    date: dt.date
-    # Whether today is a Sitting day by the official calendar; not whether the House is sitting now.
-    is_sitting_day: bool
-    # The first Sitting day after today, if the calendar has one.
-    next_sitting_day: SittingDay | None
-    source: Source | None
 
 
 class SittingPeriod(BaseModel):
@@ -144,12 +135,104 @@ class Sitting(BaseModel):
     debates_source: Source | None
     # None until the day's attendance list is loaded, or while it is not published.
     attendance: SittingAttendance | None
+    # The day's official papers and uncorrected debates, as collected while it was watched.
+    papers: DayPapers
 
 
 class Recess(BaseModel):
     after_sitting_period: int
     first_date: dt.date
     last_date: dt.date
+
+
+class Published(BaseModel):
+    """A file the Secretariat published, linked rather than copied (ADR 0004): when DOGE
+    first saw it listed, and when it last saw another file put in its place."""
+
+    url: str
+    first_seen_at: dt.datetime
+    replaced_at: dt.datetime | None
+
+
+class Paper(Published):
+    kind: PaperKind
+    # A supplementary List of Business's number; None for the other papers.
+    number: int | None
+
+
+class DebateHour(Published):
+    """An hour's uncorrected debate, by the hour it covers (IST)."""
+
+    starts: dt.time
+    ends: dt.time
+
+
+class DayPapers(BaseModel):
+    date: dt.date
+    # The Lists of Business (the list, the revised list, then the supplementary lists) and
+    # the Bulletins Part I and II, as far as they are published.
+    papers: list[Paper]
+    # Of the papers every Sitting day has (the List of Business and the Bulletins Part I
+    # and II), those not seen yet.
+    waiting: list[PaperKind]
+    # The hourly uncorrected debates published so far, in order, and the full day's.
+    debates: list[DebateHour]
+    full_day_debate: Published | None
+    # The day's calendar of papers and its list of uncorrected debates, as last fetched:
+    # None until they are first read.
+    source: Source | None
+    debates_source: Source | None
+
+
+class LiveVideo(BaseModel):
+    """The Lok Sabha's live video (Sansad TV 1), at the address sansad.in's settings give."""
+
+    url: str
+    # The Lok Sabha's home page, whose settings give the address.
+    source: Source
+
+
+class SittingDayNumber(BaseModel):
+    # The day's place among its Session's Sitting days, and how many those are.
+    number: int
+    of: int
+
+
+class NextSitting(BaseModel):
+    date: dt.date
+    session: int
+    days_away: int
+    # What is published for it so far.
+    papers: DayPapers
+
+
+class NextSession(BaseModel):
+    session: int
+    first_date: dt.date
+    last_date: dt.date
+
+
+class Today(BaseModel):
+    date: dt.date
+    # One of four, from the calendar and the Session data: never whether the House is
+    # sitting at this moment, which the calendar cannot tell.
+    state: DayState
+    # The Session the day falls in; None outside any Session.
+    session: int | None
+    # The Sitting period the day falls in, on a Sitting day or a day within it without one.
+    sitting_period: SittingPeriod | None
+    recess: Recess | None
+    # On a Sitting day: its place in its Session, its papers and uncorrected debates so
+    # far, and the live video.
+    sitting_day: SittingDayNumber | None
+    papers: DayPapers | None
+    live_video: LiveVideo | None
+    # The first Sitting day after today, with what is published for it so far.
+    next_sitting: NextSitting | None
+    # Outside any Session: the next Session, once its Sitting days are announced.
+    next_session: NextSession | None
+    # The calendar.
+    source: Source | None
 
 
 class Session(BaseModel):
@@ -408,19 +491,53 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
     def get_today() -> Today:
         day = today(clock)
         with engine.connect() as connection:
-            days = connection.execute(
-                select(sitting_day)
-                .where(sitting_day.c.lok_sabha == LOK_SABHA, sitting_day.c.date >= day)
-                .order_by(sitting_day.c.date)
-                .limit(2)
-            ).all()
+            found = classify(day, read_calendar(connection))
+            sitting_today = found.state is DayState.SITTING_DAY
+            papers = _day_papers(connection, day) if sitting_today else None
+            video = _live_video(connection) if sitting_today else None
+            coming = _day_papers(connection, found.next_sitting[0]) if found.next_sitting else None
             source = _source(connection, SITTING_DAYS)
-        is_sitting_day = bool(days) and days[0].date == day
-        later = days[1:] if is_sitting_day else days
+        recess = found.recess
         return Today(
             date=day,
-            is_sitting_day=is_sitting_day,
-            next_sitting_day=SittingDay(**later[0]._mapping) if later else None,
+            state=found.state,
+            session=found.session,
+            sitting_period=(
+                SittingPeriod(number=found.period.number, first_date=found.period.first, last_date=found.period.last)
+                if found.period
+                else None
+            ),
+            recess=(
+                Recess(
+                    after_sitting_period=recess[0].number,
+                    first_date=recess[0].last + dt.timedelta(days=1),
+                    last_date=recess[1].first - dt.timedelta(days=1),
+                )
+                if recess
+                else None
+            ),
+            sitting_day=SittingDayNumber(number=found.number, of=found.of) if found.number and found.of else None,
+            papers=papers,
+            live_video=video,
+            next_sitting=(
+                NextSitting(
+                    date=found.next_sitting[0],
+                    session=found.next_sitting[1],
+                    days_away=(found.next_sitting[0] - day).days,
+                    papers=coming,
+                )
+                if found.next_sitting and coming
+                else None
+            ),
+            next_session=(
+                NextSession(
+                    session=found.next_session.session,
+                    first_date=found.next_session.first,
+                    last_date=found.next_session.last,
+                )
+                if found.next_session
+                else None
+            ),
             source=source,
         )
 
@@ -499,6 +616,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             source = _source(connection, SITTING_DAYS)
             debates_source = _debates_source(connection, [row.session])
             day_attendance = _sitting_attendance(connection, date)
+            papers = _day_papers(connection, date)
         return Sitting(
             date=date,
             session=row.session,
@@ -506,6 +624,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             source=source,
             debates_source=debates_source,
             attendance=day_attendance,
+            papers=papers,
         )
 
     @app.get("/search")
@@ -799,6 +918,58 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
         return {"status": "ok"}
 
     return app
+
+
+# The papers every Sitting day has: its List of Business, and the Bulletins Part I (the
+# record of its proceedings) and Part II.
+EXPECTED_PAPERS = (PaperKind.LIST_OF_BUSINESS, PaperKind.BULLETIN_1, PaperKind.BULLETIN_2)
+PAPER_ORDER = list(PaperKind)
+
+
+def _day_papers(connection: Connection, day: dt.date) -> DayPapers:
+    """A day's papers and uncorrected debates, as collected so far."""
+    rows = connection.execute(select(day_paper).where(day_paper.c.date == day)).all()
+    papers = sorted(
+        (row for row in rows if row.kind != PaperKind.UNCORRECTED_DEBATE),
+        key=lambda row: (PAPER_ORDER.index(PaperKind(row.kind)), int(row.part or 0)),
+    )
+    debates = sorted((row for row in rows if row.kind == PaperKind.UNCORRECTED_DEBATE), key=lambda row: row.part)
+    full_day = next((row for row in debates if row.part == FULL_DAY), None)
+    debates_fetched = _source(connection, uncorrected_debates_source(day))
+    return DayPapers(
+        date=day,
+        papers=[
+            Paper(kind=row.kind, number=int(row.part) if row.part else None, **_published(row)) for row in papers
+        ],
+        waiting=[kind for kind in EXPECTED_PAPERS if kind not in {row.kind for row in papers}],
+        debates=[
+            DebateHour(
+                starts=dt.time.fromisoformat(row.part[:5]), ends=dt.time.fromisoformat(row.part[6:]), **_published(row)
+            )
+            for row in debates
+            if row.part != FULL_DAY
+        ],
+        full_day_debate=Published(**_published(full_day)) if full_day else None,
+        source=_source(connection, day_papers_source(day)),
+        debates_source=(
+            Source(credit=CREDIT, url=DEBATES_PAGE, fetched_at=debates_fetched.fetched_at) if debates_fetched else None
+        ),
+    )
+
+
+def _published(row: Any) -> dict[str, Any]:
+    return {
+        "url": row.url,
+        "first_seen_at": row.first_seen_at.astimezone(IST),
+        "replaced_at": row.replaced_at.astimezone(IST) if row.replaced_at else None,
+    }
+
+
+def _live_video(connection: Connection) -> LiveVideo | None:
+    """The Lok Sabha's live video, once its address is loaded."""
+    url = connection.execute(select(live_video.c.url).where(live_video.c.house == House.LOK_SABHA)).scalar()
+    source = _source(connection, LIVE_VIDEO)
+    return LiveVideo(url=url, source=source) if url and source else None
 
 
 def _within(date: dt.date, period: Any) -> bool:

@@ -59,6 +59,31 @@ export function formatShortDate(isoDate: string): string {
   return shortDate.format(calendarDate(isoDate));
 }
 
+const istClock = new Intl.DateTimeFormat(m.locale, {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: "Asia/Kolkata",
+});
+
+const istDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
+
+const istDayAndClock = new Intl.DateTimeFormat(m.locale, {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: "Asia/Kolkata",
+});
+
+/** A time, short, beside something of the day `isoDate`: ("2026-12-21T12:20:00+05:30",
+ * "2026-12-21") → "12:20"; on another day, "22 Dec, 09:15". */
+export function formatIstClock(isoTime: string, isoDate: string): string {
+  const time = new Date(isoTime);
+  return istDay.format(time) === isoDate ? istClock.format(time) : istDayAndClock.format(time);
+}
+
 /** "2026-12-18T09:00:00+05:30" → "18 Dec 2026, 09:00 IST" */
 export function formatIstTime(isoTime: string): string {
   return format(m.time.ist, { time: istTime.format(new Date(isoTime)) });
