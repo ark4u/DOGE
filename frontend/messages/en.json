@@ -27,42 +27,40 @@
     "none": "No sitting MP or Constituency matches “{query}”.",
     "near": "Nothing matches “{query}” as written. These are close:",
     "browse": "Or browse by state",
-    "seats": {
-      "one": "1 seat",
-      "other": "{count} seats"
-    },
-    "vacantSeats": "{seats}, {vacant} vacant",
     "notLoaded": "The official list of Members has not been loaded yet, so there is nothing to search."
   },
-  "seat": {
-    "mpFor": "MP for {constituency}, {state}",
-    "formerMpFor": "Former MP for {constituency}, {state}",
-    "vacant": "Vacant: no sitting MP"
-  },
-  "state": {
-    "summary": {
+  "constituency": {
+    "count": {
       "one": "1 Constituency",
       "other": "{count} Constituencies"
     },
-    "summaryVacant": "{constituencies}, {vacant} vacant",
+    "withVacant": "{constituencies}, {vacant} vacant",
+    "mpFor": "MP for {constituency}, {state}",
+    "formerMpFor": "Former MP for {constituency}, {state}",
+    "vacant": "Vacant: no sitting MP",
+    "withParty": "{who} · {party}"
+  },
+  "state": {
     "allStates": "← All states"
   },
   "member": {
+    "title": "{name}, MP for {constituency}",
     "photoAlt": "Official photo of {name}",
     "noPhoto": "No photo yet",
-    "photoCredit": "Official photo ©",
+    "photoCredit": "Official photo © {credit}",
     "party": "Party",
+    "partyName": "{name} ({short_name})",
     "partyAsOf": "as of {date}. Recorded daily since {since}.",
     "lokSabhas": "Lok Sabhas",
     "contact": "Contact",
     "profile": "sansad.in profile ↗",
-    "notSitting": "Not in the latest official list of sitting Members.",
-    "title": "{name}, MP for {constituency}"
+    "notSitting": "Not in the latest official list of sitting Members."
   },
   "source": {
     "link": "Source: {credit} ↗",
     "fetchedAt": "Calendar as fetched on {time}",
-    "membersFetchedAt": "Member list as fetched on {time}"
+    "membersFetchedAt": "Member list as fetched on {time}",
+    "vacanciesFetchedAt": "Vacant Constituencies as fetched on {time}"
   },
   "footer": {
     "credit": "Data from the Lok Sabha Secretariat (sansad.in), credited and linked on every item. Non-commercial: no ads, trackers or cookies.",
@@ -72,7 +70,7 @@
   },
   "notFound": {
     "title": "Page not found",
-    "body": "There is no page at this address. Try finding an MP instead."
+    "body": "There is no page at this address. Try {find}."
   },
   "ordinal": {
     "one": "{n}st",

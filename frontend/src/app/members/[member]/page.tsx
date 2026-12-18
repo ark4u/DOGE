@@ -1,12 +1,12 @@
 // A Member's page. This is its register entry (the design chosen on #4, prototype
-// variant D): the credited official photo, the name and seat, then Party "as of",
+// variant D): the credited official photo, the name and Constituency, then Party "as of",
 // Lok Sabhas and the official profile. Later tickets add Offices and the Record.
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { findMember } from "@/lib/api";
 import { formatShortDate } from "@/lib/dates";
-import { format, getMessages, ordinal } from "@/lib/messages";
+import { format, getMessages, list, ordinal } from "@/lib/messages";
 import { Formatted } from "../../Formatted";
 import { SourceLine } from "../../SourceLine";
 
@@ -30,21 +30,26 @@ export default async function MemberPage(props: PageProps<"/members/[member]">) 
           {photo ? (
             // Our own small copy of the official photo (ADR 0004); no resizing is needed.
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={`/photos/${member.mpsno}`} alt={format(m.member.photoAlt, { name: member.name })} width={76} height={94} />
+            <img
+              src={`/photos/${member.mpsno}`}
+              alt={format(m.member.photoAlt, { name: member.name })}
+              width={76}
+              height={94}
+            />
           ) : (
             <div className="none">{m.member.noPhoto}</div>
           )}
           {photo && (
             <figcaption>
-              {m.member.photoCredit} <a href={photo.url}>{photo.credit}</a>
+              <Formatted message={m.member.photoCredit} values={{ credit: <a href={photo.url}>{photo.credit}</a> }} />
             </figcaption>
           )}
         </figure>
         <div>
           <h1>{member.name}</h1>
-          <p className="seat">
+          <p className="mp-for">
             <Formatted
-              message={member.sitting ? m.seat.mpFor : m.seat.formerMpFor}
+              message={member.sitting ? m.constituency.mpFor : m.constituency.formerMpFor}
               values={{
                 constituency: constituency.name,
                 state: <Link href={`/states/${constituency.state_slug}`}>{constituency.state}</Link>,
@@ -55,7 +60,7 @@ export default async function MemberPage(props: PageProps<"/members/[member]">) 
           <dl>
             <dt>{m.member.party}</dt>
             <dd>
-              {party.name} ({party.short_name})
+              {format(m.member.partyName, { name: party.name, short_name: party.short_name })}
               <span className="note">
                 {format(m.member.partyAsOf, {
                   date: formatShortDate(party.as_of),
@@ -64,7 +69,7 @@ export default async function MemberPage(props: PageProps<"/members/[member]">) 
               </span>
             </dd>
             <dt>{m.member.lokSabhas}</dt>
-            <dd>{member.lok_sabhas.map(ordinal).join(", ")}</dd>
+            <dd>{list(member.lok_sabhas.map(ordinal))}</dd>
             <dt>{m.member.contact}</dt>
             <dd>
               <a href={member.profile_url}>{m.member.profile}</a>

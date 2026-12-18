@@ -12,15 +12,22 @@ export type Today = {
 
 export type Party = { name: string; short_name: string };
 export type Constituency = { name: string; state: string; state_slug: string };
-export type MemberBrief = { id: string; name: string; party: Party };
-// A Constituency with its sitting Member, or none while the seat is vacant.
-export type Seat = { constituency: Constituency; member: MemberBrief | null };
-export type Search = { query: string; near_spellings: boolean; results: Seat[]; source: Source | null };
-export type StateBrief = { name: string; slug: string; seats: number; vacant: number };
-export type States = { states: StateBrief[]; source: Source | null };
-export type State = { name: string; slug: string; seats: Seat[]; source: Source | null };
+export type MemberBrief = { slug: string; name: string; party: Party };
+// A Constituency with its sitting Member, or none while it is vacant.
+export type ConstituencyWithMember = Constituency & { member: MemberBrief | null };
+// Who holds each Constituency comes from the Member list; the vacant ones it cannot name, from the vacancy list.
+export type ListSources = { members: Source; vacant_constituencies: Source | null };
+export type Search = {
+  query: string;
+  near_spellings: boolean;
+  results: ConstituencyWithMember[];
+  sources: ListSources | null;
+};
+export type StateBrief = { name: string; slug: string; constituencies: number; vacant: number };
+export type States = { states: StateBrief[]; sources: ListSources | null };
+export type State = { name: string; slug: string; constituencies: ConstituencyWithMember[]; sources: ListSources | null };
 export type Member = {
-  id: string;
+  slug: string;
   mpsno: number;
   name: string;
   sitting: boolean;
@@ -42,15 +49,7 @@ async function ask(path: string): Promise<Response> {
   return fetch(`${apiUrl()}${path}`);
 }
 
-async function get<T>(path: string): Promise<T> {
-  const response = await ask(path);
-  if (!response.ok) {
-    throw new Error(`The read API answered ${response.status} for ${path}`);
-  }
-  return (await response.json()) as T;
-}
-
-/** Like get, but null when there is no such thing (404). */
+/** The answer, or null when there is no such thing (404). */
 async function find<T>(path: string): Promise<T | null> {
   const response = await ask(path);
   if (response.status === 404) return null;
@@ -58,6 +57,14 @@ async function find<T>(path: string): Promise<T | null> {
     throw new Error(`The read API answered ${response.status} for ${path}`);
   }
   return (await response.json()) as T;
+}
+
+async function get<T>(path: string): Promise<T> {
+  const answer = await find<T>(path);
+  if (answer === null) {
+    throw new Error(`The read API answered 404 for ${path}`);
+  }
+  return answer;
 }
 
 export function getToday(): Promise<Today> {

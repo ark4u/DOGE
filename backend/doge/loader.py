@@ -11,19 +11,19 @@ import argparse
 import os
 from collections import Counter
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import Connection, Engine, Table, delete, insert, select, update
+from sqlalchemy import Connection, Engine, Table, delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as upsert
 
-from doge import LOK_SABHA
+from doge import CONSTITUENCIES, LOK_SABHA
 from doge.archive import RawArchive
 from doge.clock import IST, clock_from_env
 from doge.db import (
     MEMBERS,
     SITTING_DAYS,
-    VACANT_SEATS,
+    VACANT_CONSTITUENCIES,
     constituency,
     make_engine,
     member,
@@ -83,8 +83,9 @@ def load_members(engine: Engine, client: SourceClient) -> int:
     anything is written, so an answer that cannot be trusted fails loudly and leaves
     the records already loaded untouched.
 
-    A seat is vacant when no sitting Member holds it. The vacancy list adds the seats
-    the Member list cannot name; where the two disagree, the Member list wins.
+    A Constituency is vacant when no sitting Member holds it. The vacancy list adds
+    the vacant Constituencies the Member list cannot name; where the two lists
+    disagree about a Constituency, the Member list wins.
     """
     members = client.sitting_members()
     vacant = client.vacant_constituencies()
@@ -92,97 +93,107 @@ def load_members(engine: Engine, client: SourceClient) -> int:
     shared = sorted(f"{name}, {state}" for (state, name), count in held.items() if count > 1)
     if shared:
         raise ShapeChanged(members.url, f"more than one sitting Member for {'; '.join(shared)}")
-    seats = sorted(set(held) | {(seat.state, seat.constituency) for seat in vacant.value})
+    slugs = {
+        (state, name): slugify(f"{name} {state}")
+        for state, name in sorted(set(held) | {(c.state, c.constituency) for c in vacant.value})
+    }
     today = members.fetched_at.astimezone(IST).date()
 
     with engine.begin() as connection:
-        party_ids = _upsert_ids(
-            connection,
-            party,
-            ["name"],
-            sorted({m.party.name: m.party.short_name for m in members.value}.items()),
-            ("name", "short_name"),
-        )
-        people = upsert(person).values(
+        short_names = {m.party.name: m.party.short_name for m in members.value}
+        party_rows = [{"name": name, "short_name": short_names[name]} for name in sorted(short_names)]
+        party_ids = {
+            name: id_ for (name,), id_ in _upsert_ids(connection, party, key=("name",), rows=party_rows).items()
+        }
+        person_upsert = upsert(person).values(
             [
                 {"mpsno": m.mpsno, "name": m.name, "lok_sabhas": list(m.lok_sabhas), "photo_url": m.photo_url}
                 for m in {m.mpsno: m for m in members.value}.values()
             ]
         )
         connection.execute(
-            people.on_conflict_do_update(
+            person_upsert.on_conflict_do_update(
                 index_elements=["mpsno"],
-                set_={column: people.excluded[column] for column in ("name", "lok_sabhas", "photo_url")},
+                set_={column: person_upsert.excluded[column] for column in ("name", "lok_sabhas", "photo_url")},
             )
         )
-        seat_ids = _upsert_ids(
-            connection,
-            constituency,
-            ["state", "name"],
-            [(state, name, slugify(f"{name} {state}")) for state, name in seats],
-            ("state", "name", "slug"),
+        constituency_ids = _upsert_ids(
+            connection, constituency, key=("state", "name"), rows=[{"state": s, "name": n} for s, n in slugs]
         )
+        # More would mean two answers write one Constituency or state differently.
+        known = connection.execute(select(func.count()).select_from(constituency)).scalar_one()
+        if known > CONSTITUENCIES:
+            new = sorted(f"{name}, {state}" for (state, name) in slugs if (state, name) not in held)
+            raise ShapeChanged(
+                vacant.url,
+                f"the lists name {known} Constituencies, more than the {CONSTITUENCIES} there are; "
+                f"vacant ones named: {'; '.join(new)}",
+            )
         connection.execute(update(member).where(member.c.lok_sabha == LOK_SABHA).values(sitting=False))
-        memberships = upsert(member).values(
+        member_upsert = upsert(member).values(
             [
                 {
                     "lok_sabha": LOK_SABHA,
                     "mpsno": m.mpsno,
-                    "constituency_id": seat_ids[(m.state, m.constituency)],
-                    "slug": f"{m.mpsno}-{slugify(f'{m.constituency} {m.state}')}",
+                    "constituency_id": constituency_ids[(m.state, m.constituency)],
+                    "slug": f"{m.mpsno}-{slugs[(m.state, m.constituency)]}",
                     "sitting": True,
+                    "listed_at": members.fetched_at,
                 }
                 for m in members.value
             ]
         )
-        member_ids = connection.execute(
-            memberships.on_conflict_do_update(
+        member_rows = connection.execute(
+            member_upsert.on_conflict_do_update(
                 index_elements=["lok_sabha", "mpsno", "constituency_id"],
-                set_={"slug": memberships.excluded.slug, "sitting": True},
+                set_={column: member_upsert.excluded[column] for column in ("slug", "sitting", "listed_at")},
             ).returning(member.c.mpsno, member.c.constituency_id, member.c.id)
         ).all()
-        member_id = {(mpsno, seat): id for mpsno, seat, id in member_ids}
-        snapshots = upsert(party_snapshot).values(
+        member_ids = {(mpsno, constituency_id): id_ for mpsno, constituency_id, id_ in member_rows}
+        snapshot_upsert = upsert(party_snapshot).values(
             [
                 {
-                    "member_id": member_id[(m.mpsno, seat_ids[(m.state, m.constituency)])],
+                    "member_id": member_ids[(m.mpsno, constituency_ids[(m.state, m.constituency)])],
                     "date": today,
-                    "party_id": party_ids[(m.party.name,)],
+                    "party_id": party_ids[m.party.name],
                 }
                 for m in members.value
             ]
         )
         connection.execute(
-            snapshots.on_conflict_do_update(
-                index_elements=["member_id", "date"], set_={"party_id": snapshots.excluded.party_id}
+            snapshot_upsert.on_conflict_do_update(
+                index_elements=["member_id", "date"], set_={"party_id": snapshot_upsert.excluded.party_id}
             )
         )
         _record_source(connection, MEMBERS, members.url, members.fetched_at)
-        _record_source(connection, VACANT_SEATS, vacant.url, vacant.fetched_at)
+        _record_source(connection, VACANT_CONSTITUENCIES, vacant.url, vacant.fetched_at)
     return len(members.value)
+
+
+# Our copy of a photo is fetched again once it is this old, in case sansad.in has
+# replaced the photo at the same address.
+PHOTO_REFRESH = timedelta(days=30)
 
 
 def load_photos(engine: Engine, client: SourceClient) -> int:
     """Keep our own copy of each sitting Member's official photo (ADR 0004).
 
-    A photo is fetched when we have no copy from its current address, so a new
-    photo is picked up when sansad.in moves it. Copies no Person points to any more
-    are removed. A photo that cannot be fetched does not stop the others; they are
-    all reported together at the end.
+    A photo is fetched when we have no copy from its current address, or when our
+    copy is older than PHOTO_REFRESH. Copies no Person points to any more are
+    removed. A photo that cannot be fetched does not stop the others; they are all
+    reported together at the end, and the copy already held is kept.
     """
+    fresh = select(photo.c.url).where(photo.c.fetched_at > client.clock.now() - PHOTO_REFRESH)
     with engine.connect() as connection:
-        wanted = connection.execute(
-            select(person.c.photo_url)
-            .distinct()
-            .join(member, member.c.mpsno == person.c.mpsno)
-            .where(
-                member.c.sitting,
-                person.c.photo_url.is_not(None),
-                person.c.photo_url.not_in(select(photo.c.url)),
-            )
-            .order_by(person.c.photo_url)
-        ).scalars()
-        urls = list(wanted)
+        urls = list(
+            connection.execute(
+                select(person.c.photo_url)
+                .distinct()
+                .join(member, member.c.mpsno == person.c.mpsno)
+                .where(member.c.sitting, person.c.photo_url.is_not(None), person.c.photo_url.not_in(fresh))
+                .order_by(person.c.photo_url)
+            ).scalars()
+        )
     failures: list[SourceError] = []
     for url in urls:
         try:
@@ -208,14 +219,16 @@ def load_photos(engine: Engine, client: SourceClient) -> int:
 
 
 def _upsert_ids(
-    connection: Connection, table: Table, key: list[str], rows: list[tuple[str, ...]], columns: tuple[str, ...]
+    connection: Connection, table: Table, key: tuple[str, ...], rows: list[dict[str, str]]
 ) -> dict[tuple[str, ...], int]:
-    """Inserts or updates rows by their natural key, and returns each row's id by that key."""
+    """Inserts or updates rows by their natural key, and returns each row's id by that key.
+    A row whose columns are all key is updated to itself, so that RETURNING still gives it."""
     if not rows:
         return {}
-    statement = upsert(table).values([dict(zip(columns, row, strict=True)) for row in rows])
+    statement = upsert(table).values(rows)
+    columns = [column for column in rows[0] if column not in key] or list(key)
     statement = statement.on_conflict_do_update(
-        index_elements=key, set_={column: statement.excluded[column] for column in columns if column not in key}
+        index_elements=list(key), set_={column: statement.excluded[column] for column in columns}
     )
     returned = connection.execute(statement.returning(table.c.id, *(table.c[k] for k in key))).all()
     return {tuple(row[1:]): row[0] for row in returned}

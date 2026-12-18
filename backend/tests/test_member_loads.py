@@ -12,8 +12,7 @@ from sqlalchemy import Engine
 from doge.api import create_app
 from doge.loader import load_members, load_photos
 from doge.sansad import FetchFailed, SavedResponse, ShapeChanged
-from tests.conftest import Site, at, saved
-from tests.test_members import FETCHED, MEMBERS, VACANT, loaded, names
+from tests.conftest import FETCHED, MEMBERS, VACANT, Site, at, loaded, names, saved
 
 RAJAHMUNDRY = "/members/4022-rajahmundry-andhra-pradesh"
 DHARMAPURI = "/members/5814-dharmapuri-tamil-nadu"
@@ -58,31 +57,40 @@ def test_each_daily_load_stores_a_party_snapshot_and_the_page_gives_the_latest(e
     assert site.get(DHARMAPURI, next_day)["party"]["as_of"] == "2026-12-19"
 
 
-def test_loading_twice_on_one_day_changes_nothing(engine: Engine) -> None:
+def without_fetch_times(page: Any) -> Any:
+    if isinstance(page, dict):
+        return {key: without_fetch_times(value) for key, value in page.items() if key != "fetched_at"}
+    if isinstance(page, list):
+        return [without_fetch_times(item) for item in page]
+    return page
+
+
+def test_loading_twice_on_one_day_changes_nothing_but_the_fetch_times(engine: Engine) -> None:
     site = loaded(engine)
-    before = [site.get(path, FETCHED) for path in ("/states", "/states/uttar-pradesh", "/search?q=singh", DHARMAPURI)]
+    pages = ("/states", "/states/uttar-pradesh", "/search?q=singh", DHARMAPURI)
+    before = [site.get(path, FETCHED) for path in pages]
 
     load_members(engine, site.client(at("2026-12-18 18:00")))
 
-    after = [site.get(path, FETCHED) for path in ("/states", "/states/uttar-pradesh", "/search?q=singh", DHARMAPURI)]
-    for page in after:
-        page["source"]["fetched_at"] = "2026-12-18T10:17:00+05:30"
-    assert after == before
+    after = [site.get(path, FETCHED) for path in pages]
+    assert [without_fetch_times(page) for page in after] == [without_fetch_times(page) for page in before]
+    assert after[3]["source"]["fetched_at"] == "2026-12-18T18:00:00+05:30"
 
 
-def test_a_member_who_leaves_the_list_no_longer_holds_the_seat(engine: Engine) -> None:
+def test_a_member_who_leaves_the_list_no_longer_holds_the_constituency(engine: Engine) -> None:
     site = loaded(engine)
 
     site.transport.saved = [without(saved(MEMBERS), 5814), saved(VACANT)]
     load_members(engine, site.client(at("2026-12-19 06:00")))
 
     tamil_nadu = site.get("/states/tamil-nadu", FETCHED)
-    assert next(s for s in tamil_nadu["seats"] if s["constituency"]["name"] == "Dharmapuri")["member"] is None
+    assert next(c for c in tamil_nadu["constituencies"] if c["name"] == "Dharmapuri")["member"] is None
     assert "Mani A" not in names(site.get("/search?q=Mani A", FETCHED))
     page = site.get(DHARMAPURI, FETCHED)
     assert page["sitting"] is False
-    # Their Party is as last seen while they sat.
+    # Their facts are as the last list that named them gave them.
     assert page["party"]["as_of"] == "2026-12-18"
+    assert page["source"]["fetched_at"] == "2026-12-18T10:17:00+05:30"
 
 
 def test_a_changed_answer_fails_loudly_and_keeps_the_members_already_loaded(engine: Engine) -> None:
@@ -93,7 +101,8 @@ def test_a_changed_answer_fails_loudly_and_keeps_the_members_already_loaded(engi
     for e in members.body["membersDtoList"]:
         e["constituencyName"] = e.pop("constName")
     site.transport.saved = [members, saved(VACANT)]
-    with pytest.raises(ShapeChanged, match="lacks a field the loader reads"):
+    # The message names the fields the answer has, so what changed can be seen.
+    with pytest.raises(ShapeChanged, match="lacks a field the loader reads: .*'constituencyName'"):
         load_members(engine, site.client(at("2026-12-19 06:00")))
 
     assert site.get("/search?q=Dharmapuri", FETCHED)["results"][0]["member"]["name"] == "Mani A"
@@ -125,6 +134,21 @@ def test_an_answer_that_cannot_be_trusted_fails_loudly_and_keeps_the_members(
     assert sum(state["vacant"] for state in site.get("/states", FETCHED)["states"]) == 4
 
 
+def test_lists_that_write_a_constituency_two_ways_fail_loudly(engine: Engine) -> None:
+    site = loaded(engine)
+
+    # The vacancy list starts writing a state differently from the Member list.
+    vacant = saved(VACANT)
+    vacant.body[2]["state"] = "Jammu & Kashmir"
+    site.transport.saved = [saved(MEMBERS), vacant]
+    with pytest.raises(ShapeChanged, match="name 544 Constituencies, more than the 543 .* Srinagar, Jammu & Kashmir"):
+        load_members(engine, site.client(at("2026-12-19 06:00")))
+
+    states = site.get("/states", FETCHED)["states"]
+    assert len(states) == 36
+    assert sum(state["constituencies"] for state in states) == 543
+
+
 def test_a_failed_vacancy_list_leaves_the_members_untouched(engine: Engine) -> None:
     site = loaded(engine)
 
@@ -151,8 +175,11 @@ def test_our_own_copy_of_the_official_photo_is_served_and_credited(engine: Engin
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/jpeg"
     assert response.content == saved(PHOTO).content
-    # A photo we already hold is not fetched again.
-    assert load_photos(engine, site.client(at("2026-12-19 06:00"))) == 0
+    # A photo we already hold is not fetched again for a while,
+    assert load_photos(engine, site.client(at("2027-01-17 10:17"))) == 0
+    # then it is, in case sansad.in has replaced it at the same address.
+    assert load_photos(engine, site.client(at("2027-01-17 10:19"))) == 1
+    assert site.get(DHARMAPURI, FETCHED)["photo"]["fetched_at"] == "2027-01-17T10:19:00+05:30"
 
 
 def test_a_photo_that_cannot_be_fetched_is_reported_and_the_others_still_load(engine: Engine) -> None:

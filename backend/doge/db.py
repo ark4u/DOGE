@@ -49,7 +49,7 @@ record_source = Table(
 
 SITTING_DAYS = "sitting_day"
 MEMBERS = "member"
-VACANT_SEATS = "vacant_constituency"
+VACANT_CONSTITUENCIES = "vacant_constituency"
 
 # A date on which the Lok Sabha is scheduled to sit, according to its official calendar.
 sitting_day = Table(
@@ -88,12 +88,12 @@ constituency = Table(
     Column("id", Integer, Identity(), primary_key=True),
     Column("state", Text, nullable=False),
     Column("name", Text, nullable=False),
-    Column("slug", Text, nullable=False, unique=True),
     UniqueConstraint("state", "name"),
 )
 
 # One Person holding one Constituency in a Lok Sabha. `sitting` says whether the
-# Member was in sansad.in's list of sitting Members at the last load.
+# Member was in sansad.in's list of sitting Members at the last load, and
+# `listed_at` when that list last named them: the time their facts are from.
 member = Table(
     "member",
     metadata,
@@ -103,6 +103,7 @@ member = Table(
     Column("constituency_id", Integer, ForeignKey("constituency.id"), nullable=False),
     Column("slug", Text, nullable=False, unique=True),
     Column("sitting", Boolean, nullable=False),
+    Column("listed_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("lok_sabha", "mpsno", "constituency_id"),
 )
 

@@ -1,5 +1,5 @@
 // Run by scripts/browser-test.sh: the stack is loaded from the saved sansad.in Member
-// list and vacant seats of 18 Dec 2026, with the clock stopped at 18 Dec 2026, 09:00 IST.
+// list and vacant Constituencies of 18 Dec 2026, with the clock stopped at 18 Dec 2026, 09:00 IST.
 import { expect, test } from "@playwright/test";
 
 test("A citizen searches for their MP by name and opens the Member page", async ({ page }) => {
@@ -29,7 +29,7 @@ test("A citizen searches for their MP by name and opens the Member page", async 
   await expect(page.getByText("Member list as fetched on 18 Dec 2026, 09:00 IST")).toBeVisible();
 });
 
-test("The state list shows each Constituency's MP and marks vacant seats", async ({ page }) => {
+test("The state list shows each Constituency's MP and marks vacant ones", async ({ page }) => {
   await page.goto("/members");
   await page.getByRole("link", { name: "West Bengal" }).click();
 
@@ -38,4 +38,6 @@ test("The state list shows each Constituency's MP and marks vacant seats", async
   const basirhat = page.getByRole("listitem").filter({ hasText: "Basirhat" });
   await expect(basirhat).toContainText("Vacant");
   await expect(basirhat.getByRole("link")).toHaveCount(0);
+  await expect(page.getByText("Member list as fetched on 18 Dec 2026, 09:00 IST")).toBeVisible();
+  await expect(page.getByText("Vacant Constituencies as fetched on 18 Dec 2026, 09:00 IST")).toBeVisible();
 });

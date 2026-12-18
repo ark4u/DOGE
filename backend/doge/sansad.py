@@ -8,8 +8,8 @@ expected. Its transport is injectable: tests and browser tests replay saved
 responses instead of asking sansad.in.
 
 Member answers also carry personal phone numbers, email addresses, home addresses
-and family details. The client cuts them down to MEMBER_FIELDS before the archive
-sees them, so none of that is ever stored (ADR 0004).
+and family details. Before the archive sees a Member answer, the client empties
+every field not in MEMBER_FIELDS, so none of that is ever stored (ADR 0004).
 """
 
 from __future__ import annotations
@@ -156,7 +156,7 @@ class SittingMember:
 
 
 @dataclass(frozen=True)
-class VacantSeat:
+class VacantConstituency:
     state: str
     constituency: str
 
@@ -167,8 +167,10 @@ class Photo:
     content: bytes
 
 
-# The fields of a Member answer that DOGE keeps. Everything else, including any field
-# sansad.in adds later, is dropped before the answer reaches the archive (ADR 0004).
+# The fields of a Member answer whose values DOGE keeps. Every other field, including
+# any field sansad.in adds later, keeps its name but has its value replaced by null
+# before the answer reaches the archive (ADR 0004): what changed stays visible, the
+# personal details do not.
 MEMBER_FIELDS = frozenset(
     {
         # The list's envelope.
@@ -226,11 +228,11 @@ class SourceClient:
         fetched = self._get_json("/api_ls/member", params, keep=MEMBER_FIELDS)
         return Fetched(fetched.url, fetched.fetched_at, _parse_sitting_members(fetched.url, fetched.value))
 
-    def vacant_constituencies(self) -> Fetched[list[VacantSeat]]:
+    def vacant_constituencies(self) -> Fetched[list[VacantConstituency]]:
         """The 18th Lok Sabha's Constituencies that have no Member at present."""
         params: dict[str, str | int] = {"loksabha": LOK_SABHA, "locale": "en"}
         fetched = self._get_json("/api_ls/member/vacantConstituency", params)
-        return Fetched(fetched.url, fetched.fetched_at, _parse_vacant_seats(fetched.url, fetched.value))
+        return Fetched(fetched.url, fetched.fetched_at, _parse_vacant_constituencies(fetched.url, fetched.value))
 
     def photo(self, url: str) -> Fetched[Photo]:
         """An official Member photo, at the address the Member list gives for it."""
@@ -253,8 +255,8 @@ class SourceClient:
             raise ShapeChanged(url, "the answer is not JSON") from e
 
     def _fetch(self, url: str, keep: frozenset[str] | None = None) -> Fetched[bytes]:
-        """Asks for one URL and archives the answer. With `keep`, the answer is cut down
-        to those fields first, and an answer that is not JSON is archived with no body."""
+        """Asks for one URL and archives the answer. With `keep`, only those fields keep
+        their values, and an answer that is not JSON is archived with no body."""
         self._pace()
         fetched_at = self.clock.now()
         response = self.transport.get(url)
@@ -276,15 +278,15 @@ def _cut_down(body: bytes, keep: frozenset[str]) -> bytes:
         data = json.loads(body)
     except ValueError:
         return b""
-    return json.dumps(_keep_only(data, keep), ensure_ascii=False).encode()
+    return json.dumps(_withhold(data, keep), ensure_ascii=False).encode()
 
 
-def _keep_only(value: Any, keep: frozenset[str]) -> Any:
-    """Drops every object field not named in `keep`, at any depth."""
+def _withhold(value: Any, keep: frozenset[str]) -> Any:
+    """Replaces the value of every object field not named in `keep` with null, at any depth."""
     if isinstance(value, dict):
-        return {key: _keep_only(item, keep) for key, item in value.items() if key in keep}
+        return {key: _withhold(item, keep) if key in keep else None for key, item in value.items()}
     if isinstance(value, list):
-        return [_keep_only(item, keep) for item in value]
+        return [_withhold(item, keep) for item in value]
     return value
 
 
@@ -347,7 +349,7 @@ def _parse_member(url: str, entry: Any) -> SittingMember:
             pass
         case _:
             raise ShapeChanged(url, f"a Member entry lacks a field the loader reads: {_brief(entry)}")
-    name, party, state, constituency = (" ".join(text.split()) for text in (name, party, state, constituency))
+    name, party, state, constituency = (_tidy(text) for text in (name, party, state, constituency))
     if not (name and party and state and constituency):
         raise ShapeChanged(url, f"Member {mpsno} has an empty name, Party, state or Constituency")
     if status != "Sitting" or last_lok_sabha != LOK_SABHA:
@@ -362,7 +364,7 @@ def _parse_member(url: str, entry: Any) -> SittingMember:
     return SittingMember(
         mpsno=mpsno,
         name=name,
-        party=Party(party, " ".join(party_short.split())),
+        party=Party(party, _tidy(party_short)),
         state=state,
         constituency=constituency,
         lok_sabhas=tuple(sorted({int(number) for number in lok_sabhas.split(",")})),
@@ -370,17 +372,22 @@ def _parse_member(url: str, entry: Any) -> SittingMember:
     )
 
 
-def _parse_vacant_seats(url: str, data: Any) -> list[VacantSeat]:
+def _parse_vacant_constituencies(url: str, data: Any) -> list[VacantConstituency]:
     if not isinstance(data, list):
         raise ShapeChanged(url, "expected a list of vacant Constituencies")
-    seats = []
+    vacant = []
     for entry in data:
         match entry:
-            case {"constituency": str(constituency), "state": str(state)} if constituency.strip() and state.strip():
-                seats.append(VacantSeat(" ".join(state.split()), " ".join(constituency.split())))
+            case {"constituency": str(constituency), "state": str(state)} if _tidy(constituency) and _tidy(state):
+                vacant.append(VacantConstituency(_tidy(state), _tidy(constituency)))
             case _:
-                raise ShapeChanged(url, f"a vacant seat has no constituency or state: {_brief(entry)}")
-    return seats
+                raise ShapeChanged(url, f"a vacant Constituency has no constituency or state: {_brief(entry)}")
+    return vacant
+
+
+def _tidy(text: str) -> str:
+    """sansad.in's names have stray and doubled spaces: "Gajendra  Singh Patel"."""
+    return " ".join(text.split())
 
 
 def _image_type(content: bytes) -> str | None:

@@ -32,7 +32,6 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer, sa.Identity(), primary_key=True),
         sa.Column("state", sa.Text, nullable=False),
         sa.Column("name", sa.Text, nullable=False),
-        sa.Column("slug", sa.Text, nullable=False, unique=True),
         sa.UniqueConstraint("state", "name"),
     )
     op.create_table(
@@ -43,6 +42,7 @@ def upgrade() -> None:
         sa.Column("constituency_id", sa.Integer, sa.ForeignKey("constituency.id"), nullable=False),
         sa.Column("slug", sa.Text, nullable=False, unique=True),
         sa.Column("sitting", sa.Boolean, nullable=False),
+        sa.Column("listed_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("lok_sabha", "mpsno", "constituency_id"),
     )
     op.create_table(

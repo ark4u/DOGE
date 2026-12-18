@@ -4,8 +4,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getStates, search } from "@/lib/api";
 import { format, getMessages, plural } from "@/lib/messages";
-import { SeatList } from "../SeatList";
-import { SourceLine } from "../SourceLine";
+import { ConstituencyList, ListSourceLines, constituencyCount } from "../ConstituencyList";
 
 const m = getMessages();
 
@@ -16,7 +15,7 @@ export default async function FindPage(props: PageProps<"/members">) {
   const query = (typeof q === "string" ? q : "").trim();
   const [found, states] = await Promise.all([query ? search(query) : null, getStates()]);
 
-  if (!states.source) {
+  if (!states.sources) {
     return (
       <>
         <h1>{m.find.title}</h1>
@@ -46,7 +45,7 @@ export default async function FindPage(props: PageProps<"/members">) {
                   ? format(m.find.near, { query })
                   : plural(m.find.found, found.results.length, { query })}
               </p>
-              <SeatList seats={found.results} lead="member" />
+              <ConstituencyList constituencies={found.results} lead="member" />
             </>
           )}
         </section>
@@ -54,18 +53,15 @@ export default async function FindPage(props: PageProps<"/members">) {
 
       <h2 id="states">{m.find.browse}</h2>
       <ul className="list states">
-        {states.states.map((state) => {
-          const seats = plural(m.find.seats, state.seats);
-          return (
-            <li key={state.slug}>
-              <Link href={`/states/${state.slug}`}>{state.name}</Link>
-              <small>{state.vacant ? format(m.find.vacantSeats, { seats, vacant: state.vacant }) : seats}</small>
-            </li>
-          );
-        })}
+        {states.states.map((state) => (
+          <li key={state.slug}>
+            <Link href={`/states/${state.slug}`}>{state.name}</Link>
+            <small>{constituencyCount(state.constituencies, state.vacant)}</small>
+          </li>
+        ))}
       </ul>
 
-      <SourceLine source={states.source} fetchedAt={m.source.membersFetchedAt} />
+      <ListSourceLines sources={states.sources} />
     </>
   );
 }

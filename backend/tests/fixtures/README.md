@@ -9,6 +9,6 @@ Tests and the browser test replay these instead of asking sansad.in. Each file h
 | `vacant-constituencies-2026-12-18.json` | `api_ls/member/vacantConstituency?loksabha=18&locale=en` (Basirhat, Shillong, Srinagar, Tamluk) | 18 Dec 2026, 10:17 IST |
 | `photo-5814-stand-in.json` | the official photo address of Mani A (Dharmapuri) | not captured |
 
-The Member list was captured through `doge.sansad.SourceClient`, so it holds only the fields in `MEMBER_FIELDS`: the same cut-down the loader applies before anything reaches the raw archive (ADR 0004). sansad.in's answer also carries personal phone numbers, email addresses, home addresses and family details; none of them are in this repository.
+The Member list holds only the fields in `doge.sansad.MEMBER_FIELDS`. sansad.in's answer also carries personal phone numbers, email addresses, home addresses and family details; none of them are in this repository (ADR 0004). When this file was captured the other fields were dropped whole; the loader now keeps their names with null values in the raw archive, so a changed answer can be seen. Tests that need the personal fields add made-up ones (`test_personal_details.py`).
 
 `photo-5814-stand-in.json` is the one response that is not real: its body (`body_base64`) is a plain grey 78×96 JPEG made for the tests, standing in for the official photo, so that no Member's photo is copied into the repository.

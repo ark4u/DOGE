@@ -20,10 +20,13 @@ from testcontainers.community.postgres import PostgresContainer
 from doge.api import create_app
 from doge.archive import RawArchive
 from doge.clock import IST, FixedClock
+from doge.loader import load_members
 from doge.migrate import upgrade
 from doge.sansad import ReplayTransport, SavedResponse, SourceClient
 
 FIXTURES = Path(__file__).parent / "fixtures"
+MEMBERS = "members-2026-12-18.json"
+VACANT = "vacant-constituencies-2026-12-18.json"
 
 
 def at(text: str) -> FixedClock:
@@ -67,3 +70,19 @@ class Site:
         response = TestClient(create_app(self.engine, clock)).get(path)
         assert response.status_code == 200, response.text
         return response.json()
+
+
+# When the saved Member list was fetched, as the tests stop the clock.
+FETCHED = at("2026-12-18 10:17")
+
+
+def loaded(engine: Engine) -> Site:
+    """The saved Member list and vacant Constituencies, loaded at FETCHED."""
+    site = Site(engine, saved(MEMBERS), saved(VACANT))
+    load_members(engine, site.client(FETCHED))
+    return site
+
+
+def names(found: dict[str, Any]) -> list[str]:
+    """The Members' names in a search's results."""
+    return [c["member"]["name"] for c in found["results"]]

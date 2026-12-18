@@ -1,8 +1,9 @@
 // Today: the first sliver of the Today page (#11 adds the rest). Each section is a
 // citizen's question answered in plain words (the design chosen on #11).
 import { getToday } from "@/lib/api";
-import { formatDate, formatIstTime } from "@/lib/dates";
+import { formatDate } from "@/lib/dates";
 import { format, getMessages } from "@/lib/messages";
+import { SourceLine } from "./SourceLine";
 
 export default async function TodayPage() {
   const m = getMessages();
@@ -34,10 +35,7 @@ export default async function TodayPage() {
         <p className="sub">{m.today.noneScheduled}</p>
       )}
 
-      <p className="source">
-        <a href={today.source.url}>{format(m.source.link, { credit: today.source.credit })}</a>
-        <span>{format(m.source.fetchedAt, { time: formatIstTime(today.source.fetched_at) })}</span>
-      </p>
+      <SourceLine source={today.source} fetchedAt={m.source.fetchedAt} />
     </>
   );
 }

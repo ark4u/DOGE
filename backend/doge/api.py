@@ -4,11 +4,9 @@ database for the web app (ADR 0005), and it takes "now" from an injected clock."
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any
-
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel
-from sqlalchemy import Connection, Engine, and_, func, select
+from sqlalchemy import Connection, Engine, Subquery, and_, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from doge import LOK_SABHA
@@ -16,6 +14,7 @@ from doge.clock import IST, Clock, today
 from doge.db import (
     MEMBERS,
     SITTING_DAYS,
+    VACANT_CONSTITUENCIES,
     constituency,
     member,
     party,
@@ -29,8 +28,8 @@ from doge.search import Searchable, search
 from doge.slugs import slugify
 
 CREDIT = "Lok Sabha Secretariat"
-# sansad.in's own pages for what the Member list says, for citizens to check: the
-# API answers behind them also carry personal details, so we do not link to those.
+# sansad.in's own page for what the Member list says, for citizens to check: the API
+# answer behind it also carries personal details, so we do not link to that.
 MEMBERS_PAGE = "https://sansad.in/ls/members"
 
 
@@ -66,7 +65,7 @@ class Party(BaseModel):
 
 
 class MemberBrief(BaseModel):
-    id: str
+    slug: str
     name: str
     party: Party
 
@@ -77,37 +76,44 @@ class Constituency(BaseModel):
     state_slug: str
 
 
-class Seat(BaseModel):
-    constituency: Constituency
-    # The sitting Member, or None while the seat is vacant.
+class ConstituencyWithMember(Constituency):
+    # The sitting Member, or None while the Constituency is vacant.
     member: MemberBrief | None
+
+
+class ListSources(BaseModel):
+    """Where a list of Constituencies comes from: who holds each comes from the Member
+    list, and the vacant Constituencies it cannot name from the vacancy list."""
+
+    members: Source
+    vacant_constituencies: Source | None
 
 
 class Search(BaseModel):
     query: str
     # True when nothing matched as written, and the results are near spellings.
     near_spellings: bool
-    results: list[Seat]
-    source: Source | None
+    results: list[ConstituencyWithMember]
+    sources: ListSources | None
 
 
 class StateBrief(BaseModel):
     name: str
     slug: str
-    seats: int
+    constituencies: int
     vacant: int
 
 
 class States(BaseModel):
     states: list[StateBrief]
-    source: Source | None
+    sources: ListSources | None
 
 
 class State(BaseModel):
     name: str
     slug: str
-    seats: list[Seat]
-    source: Source | None
+    constituencies: list[ConstituencyWithMember]
+    sources: ListSources | None
 
 
 class PartyAsOf(Party):
@@ -117,7 +123,7 @@ class PartyAsOf(Party):
 
 
 class Member(BaseModel):
-    id: str
+    slug: str
     mpsno: int
     name: str
     # Whether the Member was in sansad.in's list of sitting Members at the last load.
@@ -128,6 +134,7 @@ class Member(BaseModel):
     # Our own copy is served at /people/{mpsno}/photo; this credits the original.
     photo: Source | None
     profile_url: str
+    # The Member list that last named the Member, credited to their profile page.
     source: Source
 
 
@@ -157,48 +164,43 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
     @app.get("/search")
     def get_search(q: str = "") -> Search:
         with engine.connect() as connection:
-            seats = _seats(connection)
-            source = _members_source(connection)
+            constituencies = _constituencies(connection)
+            sources = _list_sources(connection)
         found = search(
             q,
-            (
-                Searchable(
-                    seat, seat.constituency.name, seat.constituency.state, seat.member.name if seat.member else None
-                )
-                for seat in seats
-            ),
+            (Searchable(c, c.name, c.state, c.member.name if c.member else None) for c in constituencies),
         )
-        return Search(query=q, near_spellings=found.near_spellings, results=found.items, source=source)
+        return Search(query=q, near_spellings=found.near_spellings, results=found.items, sources=sources)
 
     @app.get("/states")
     def get_states() -> States:
         with engine.connect() as connection:
-            seats = _seats(connection)
-            source = _members_source(connection)
-        by_state: dict[str, list[Seat]] = {}
-        for seat in seats:
-            by_state.setdefault(seat.constituency.state, []).append(seat)
+            constituencies = _constituencies(connection)
+            sources = _list_sources(connection)
+        by_state: dict[str, list[ConstituencyWithMember]] = {}
+        for c in constituencies:
+            by_state.setdefault(c.state, []).append(c)
         return States(
             states=[
                 StateBrief(
                     name=name,
                     slug=slugify(name),
-                    seats=len(state_seats),
-                    vacant=sum(seat.member is None for seat in state_seats),
+                    constituencies=len(in_state),
+                    vacant=sum(c.member is None for c in in_state),
                 )
-                for name, state_seats in sorted(by_state.items())
+                for name, in_state in sorted(by_state.items())
             ],
-            source=source,
+            sources=sources,
         )
 
     @app.get("/states/{slug}")
     def get_state(slug: str) -> State:
         with engine.connect() as connection:
-            seats = [seat for seat in _seats(connection) if seat.constituency.state_slug == slug]
-            source = _members_source(connection)
-        if not seats:
+            constituencies = [c for c in _constituencies(connection) if c.state_slug == slug]
+            sources = _list_sources(connection)
+        if not constituencies:
             raise HTTPException(404, "No such state")
-        return State(name=seats[0].constituency.state, slug=slug, seats=seats, source=source)
+        return State(name=constituencies[0].state, slug=slug, constituencies=constituencies, sources=sources)
 
     @app.get("/members/{slug}")
     def get_member(slug: str) -> Member:
@@ -208,6 +210,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 select(
                     member.c.slug,
                     member.c.sitting,
+                    member.c.listed_at,
                     person.c.mpsno,
                     person.c.name,
                     person.c.lok_sabhas,
@@ -227,16 +230,15 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 .outerjoin(photo, photo.c.url == person.c.photo_url)
                 .where(member.c.slug == slug, member.c.lok_sabha == LOK_SABHA)
             ).first()
-            source = _source(connection, MEMBERS)
-        if row is None or source is None:
+        if row is None:
             raise HTTPException(404, "No such Member")
         profile = profile_url(row.mpsno)
         return Member(
-            id=row.slug,
+            slug=row.slug,
             mpsno=row.mpsno,
             name=row.name,
             sitting=row.sitting,
-            constituency=Constituency(name=row.constituency, state=row.state, state_slug=slugify(row.state)),
+            constituency=_constituency(row.constituency, row.state),
             party=PartyAsOf(
                 name=row.party, short_name=row.short_name, as_of=row.as_of, recorded_since=row.recorded_since
             ),
@@ -247,7 +249,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 else None
             ),
             profile_url=profile,
-            source=Source(credit=CREDIT, url=profile, fetched_at=source.fetched_at),
+            source=Source(credit=CREDIT, url=profile, fetched_at=row.listed_at.astimezone(IST)),
         )
 
     @app.get("/people/{mpsno}/photo")
@@ -269,9 +271,9 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
     return app
 
 
-def _seats(connection: Connection) -> list[Seat]:
-    """Every Constituency with its sitting Member, or none while it is vacant,
-    in order of state and then Constituency."""
+def _constituencies(connection: Connection) -> list[ConstituencyWithMember]:
+    """Every Constituency with its sitting Member, or none while it is vacant, in order
+    of state and then Constituency."""
     latest = _latest_party()
     rows = connection.execute(
         select(
@@ -294,21 +296,24 @@ def _seats(connection: Connection) -> list[Seat]:
         .outerjoin(latest, latest.c.member_id == member.c.id)
         .order_by(constituency.c.state, constituency.c.name)
     ).all()
-    return [_seat(row) for row in rows]
+    return [
+        ConstituencyWithMember(
+            **_constituency(row.constituency, row.state).model_dump(),
+            member=(
+                MemberBrief(slug=row.slug, name=row.name, party=Party(name=row.party, short_name=row.short_name))
+                if row.slug
+                else None
+            ),
+        )
+        for row in rows
+    ]
 
 
-def _seat(row: Any) -> Seat:
-    return Seat(
-        constituency=Constituency(name=row.constituency, state=row.state, state_slug=slugify(row.state)),
-        member=(
-            MemberBrief(id=row.slug, name=row.name, party=Party(name=row.party, short_name=row.short_name))
-            if row.slug
-            else None
-        ),
-    )
+def _constituency(name: str, state: str) -> Constituency:
+    return Constituency(name=name, state=state, state_slug=slugify(state))
 
 
-def _latest_party() -> Any:
+def _latest_party() -> Subquery:
     """Each Member's latest Party snapshot, with the Party's names."""
     return (
         select(party_snapshot.c.member_id, party_snapshot.c.date, party.c.name.label("party"), party.c.short_name)
@@ -319,7 +324,8 @@ def _latest_party() -> Any:
     )
 
 
-def _first_snapshot() -> Any:
+def _first_snapshot() -> Subquery:
+    """The date of each Member's first Party snapshot: their Party history starts there."""
     return (
         select(party_snapshot.c.member_id, func.min(party_snapshot.c.date).label("date"))
         .group_by(party_snapshot.c.member_id)
@@ -332,6 +338,11 @@ def _source(connection: Connection, record_type: str) -> Source | None:
     return Source(credit=CREDIT, url=row.url, fetched_at=row.fetched_at.astimezone(IST)) if row else None
 
 
-def _members_source(connection: Connection) -> Source | None:
-    source = _source(connection, MEMBERS)
-    return Source(credit=CREDIT, url=MEMBERS_PAGE, fetched_at=source.fetched_at) if source else None
+def _list_sources(connection: Connection) -> ListSources | None:
+    members = _source(connection, MEMBERS)
+    if members is None:
+        return None
+    return ListSources(
+        members=Source(credit=CREDIT, url=MEMBERS_PAGE, fetched_at=members.fetched_at),
+        vacant_constituencies=_source(connection, VACANT_CONSTITUENCIES),
+    )

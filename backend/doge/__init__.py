@@ -2,3 +2,6 @@
 
 # v1 covers the 18th Lok Sabha only (ADR 0001).
 LOK_SABHA = 18
+
+# The 18th Lok Sabha's Constituencies, fixed by delimitation for the whole term.
+CONSTITUENCIES = 543

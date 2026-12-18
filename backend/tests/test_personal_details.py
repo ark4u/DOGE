@@ -6,16 +6,14 @@ These tests read every table whole, because the promise is about everything stor
 
 from __future__ import annotations
 
-from datetime import datetime
+import json
 
 import pytest
 from sqlalchemy import Engine, text
 
 from doge.loader import load_members
-from doge.clock import IST
 from doge.sansad import FetchFailed, SavedResponse, ShapeChanged
-from tests.conftest import Site, saved
-from tests.test_members import FETCHED, MEMBERS, VACANT
+from tests.conftest import FETCHED, MEMBERS, VACANT, Site, saved
 
 # The personal fields sansad.in's Member list carries today, plus a new one it might add.
 PERSONAL = {
@@ -50,10 +48,8 @@ def everything_stored(engine: Engine) -> str:
 
 
 def assert_nothing_personal(stored: str) -> None:
-    # Neither the values nor the fields' names, as JSON keys ("age" is inside "page").
-    for secret in ["PERSONAL", *(f'"{field}"' for field in PERSONAL)]:
-        assert secret not in stored
-        assert secret.encode().hex() not in stored
+    assert "PERSONAL" not in stored
+    assert "PERSONAL".encode().hex() not in stored
 
 
 def test_personal_fields_are_dropped_before_anything_is_stored(engine: Engine) -> None:
@@ -68,6 +64,12 @@ def test_personal_fields_are_dropped_before_anything_is_stored(engine: Engine) -
     assert "Purandeswari" in stored  # the public facts are there, in the tables and the raw archive
     assert "Purandeswari".encode().hex() in stored
     assert_nothing_personal(stored)
+    # The archive keeps each personal field's name, so a changed answer can be seen,
+    # but none of their values, not even the numbers.
+    with engine.connect() as connection:
+        body = connection.execute(text("SELECT body FROM raw_response WHERE url LIKE '%/member?%'")).scalar_one()
+    for archived in json.loads(body)["membersDtoList"]:
+        assert {field: archived[field] for field in PERSONAL} == dict.fromkeys(PERSONAL)
     page = site.get("/members/4022-rajahmundry-andhra-pradesh", FETCHED)
     assert_nothing_personal(str(page))
 
@@ -80,7 +82,7 @@ def test_a_member_answer_that_is_not_json_is_archived_without_its_body(
 ) -> None:
     url = saved(MEMBERS).url
     page = b"<html><p>Contact PERSONAL-9800000001, PERSONAL-1 Private Lane</p></html>"
-    site = Site(engine, SavedResponse(url, datetime.now(IST), status, content=page), saved(VACANT))
+    site = Site(engine, SavedResponse(url, FETCHED.now(), status, content=page), saved(VACANT))
 
     with pytest.raises(failure, match=detail):
         load_members(engine, site.client(FETCHED))
