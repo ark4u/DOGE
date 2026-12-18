@@ -29,6 +29,7 @@ export default async function SittingPage({ params }: PageProps<"/sittings/[date
         </p>
       )}
       {sitting.source && <SourceNote source={sitting.source} />}
+      {sitting.debates_source && <SourceNote source={sitting.debates_source} fetchedAt={m.source.debatesFetchedAt} />}
     </>
   );
 }

@@ -331,6 +331,14 @@ class SourceClient:
         fetched = self._get_json("/api_ls/business/AllLoksabhaAndSessionDates")
         return Fetched(fetched.url, fetched.fetched_at, _parse_session_dates(fetched.url, fetched.value))
 
+    def debate_dates(self, session: int) -> Fetched[list[date]]:
+        """The dates of a Session's debates in the 18th Lok Sabha, as sansad.in lists its
+        uncorrected debates. Every Sitting has debates, so these are the days the House
+        sat; sansad.in releases each day's debates the next day."""
+        params: dict[str, str | int] = {"lsno": LOK_SABHA, "sessionNo": session, "locale": "en"}
+        fetched = self._get_json("/api_ls/debate/uncorrected-session-dates", params)
+        return Fetched(fetched.url, fetched.fetched_at, _parse_debate_dates(fetched.url, fetched.value))
+
     def sitting_members(self) -> Fetched[list[SittingMember]]:
         """The 18th Lok Sabha's sitting Members, as the Members page lists them."""
         params: dict[str, str | int] = {"loksabha": LOK_SABHA, "size": 600, "page": 1, "locale": "en", "sitting": 1}
@@ -490,6 +498,15 @@ def _parse_period(url: str, text: Any) -> tuple[date, date]:
             return _parse_date(url, first), _parse_date(url, last)
         case _:
             raise ShapeChanged(url, f"a Sitting period is not 'dd/mm/yyyy to dd/mm/yyyy': {text!r}")
+
+
+def _parse_debate_dates(url: str, data: Any) -> list[date]:
+    if not isinstance(data, list):
+        raise ShapeChanged(url, "expected a list of debate dates")
+    try:
+        return [date.fromisoformat(text) for text in data]
+    except (TypeError, ValueError) as e:
+        raise ShapeChanged(url, "a debate date is not yyyy-mm-dd") from e
 
 
 def _parse_sitting_members(url: str, data: Any) -> list[SittingMember]:

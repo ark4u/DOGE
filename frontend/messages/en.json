@@ -40,7 +40,8 @@
     "back": "← All Sessions",
     "sittingPeriod": "Sitting period {number}",
     "recess": "Recess: {range}",
-    "scheduled": "scheduled"
+    "scheduled": "scheduled",
+    "notHeld": "Scheduled, but the House did not sit: {days}"
   },
   "sitting": {
     "back": "← Session {session}",
@@ -92,7 +93,8 @@
     "fetchedAt": "Calendar as fetched on {time}",
     "membersFetchedAt": "Member list as fetched on {time}",
     "vacanciesFetchedAt": "Vacant Constituencies as fetched on {time}",
-    "councilFetchedAt": "Council of Ministers as fetched on {time}"
+    "councilFetchedAt": "Council of Ministers as fetched on {time}",
+    "debatesFetchedAt": "Debates as fetched on {time}"
   },
   "footer": {
     "credit": "Data from the Lok Sabha Secretariat (sansad.in), credited and linked on every item. Non-commercial: no ads, trackers or cookies.",

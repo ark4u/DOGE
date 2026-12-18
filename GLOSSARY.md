@@ -87,6 +87,9 @@ A Bill introduced by a Member who is not a Minister.
 **Question**:
 A question put to a Ministry by one or more Members, together with the answering Minister's reply. Every Member named on a joint Question asked it. A starred Question is answered orally in the House; an unstarred Question is answered in writing.
 
+**Debates**:
+The Lok Sabha Secretariat's transcript of what is said at each Sitting, released the next day. The dates with Debates are the days the House sat; the calendar's Sitting days are only the plan.
+
 **Debate participation**:
 A Member taking part in one item of business during a Sitting, such as a Bill debate, a Zero Hour matter or a Rule 377 matter; counted once per item.
 

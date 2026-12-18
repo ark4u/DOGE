@@ -39,7 +39,7 @@ raw_response = Table(
 )
 
 # Where each record type was last loaded from, and when: its "data up to" date.
-# One row per record type, named by the constants below the table.
+# One row per record type, named by the constants and the function below the table.
 record_source = Table(
     "record_source",
     metadata,
@@ -57,7 +57,15 @@ SPEAKER = "speaker"
 DEPUTY_SPEAKER = "deputy_speaker"
 LEADER_OF_THE_OPPOSITION = "leader_of_the_opposition"
 
+
+def debate_dates_source(session: int) -> str:
+    """Each Session's debate dates are read on their own, so each has its own row."""
+    return f"debate_dates/{session}"
+
+
 # A date on which the Lok Sabha is scheduled to sit, according to its official calendar.
+# `held` says whether it sat, by its Session's debate dates: null while the day is still
+# to come or its debates may not have been released yet.
 # Its Sitting period is the one in sitting_period whose dates include it.
 sitting_day = Table(
     "sitting_day",
@@ -65,10 +73,22 @@ sitting_day = Table(
     Column("lok_sabha", SmallInteger, primary_key=True),
     Column("date", Date, primary_key=True),
     Column("session", SmallInteger, nullable=False),
+    Column("held", Boolean),
 )
 
-# One continuous stretch of a Session's Sittings. Its dates are the first and last
-# Sitting days in it, which can differ from the period the source states.
+# A day on which the Lok Sabha sat: a date with debates, by its Session's debate dates.
+# The calendar may not list it.
+sitting = Table(
+    "sitting",
+    metadata,
+    Column("lok_sabha", SmallInteger, primary_key=True),
+    Column("date", Date, primary_key=True),
+    Column("session", SmallInteger, nullable=False),
+)
+
+# One continuous stretch of a Session's Sittings. Its dates are the first and last of
+# its Sittings and its Sitting days still to come, which can differ from the period
+# the source states.
 sitting_period = Table(
     "sitting_period",
     metadata,

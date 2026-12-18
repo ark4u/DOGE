@@ -25,6 +25,8 @@ from doge.migrate import upgrade
 from doge.sansad import ReplayTransport, SavedResponse, SourceClient
 
 FIXTURES = Path(__file__).parent / "fixtures"
+CALENDAR = "session-dates-2026-12-18.json"
+CALENDAR_URL = "https://sansad.in/api_ls/business/AllLoksabhaAndSessionDates"
 MEMBERS = "members-2026-12-18.json"
 VACANT = "vacant-constituencies-2026-12-18.json"
 # A stand-in for Mani A's (5814) official photo.
@@ -33,6 +35,10 @@ COUNCIL = "council-of-ministers-2026-12-18.json"
 # Every Person's position history the offices step reads, in one file.
 POSITIONS = "positions-held-2026-12-18.json"
 OFFICE_PAGES = ("speaker-2026-12-18.json", "deputy-speaker-2026-12-18.json", "leader-of-opposition-2026-12-18.json")
+
+
+def debate_dates_url(session: int) -> str:
+    return f"https://sansad.in/api_ls/debate/uncorrected-session-dates?lsno=18&sessionNo={session}&locale=en"
 
 
 def at(text: str) -> FixedClock:
@@ -62,6 +68,13 @@ def saved_offices() -> list[SavedResponse]:
     """Fresh copies of the saved answers the offices step reads: the Council of
     Ministers, every position history and the three Office pages."""
     return [saved(COUNCIL), *SavedResponse.from_file(FIXTURES / POSITIONS), *map(saved, OFFICE_PAGES)]
+
+
+def saved_sessions() -> list[SavedResponse]:
+    """The saved calendar and, for each of its nine Sessions, its debate dates.
+    The first saved response for a URL answers, so a test that edits one puts its
+    edited copy in front of these."""
+    return [saved(CALENDAR), *(saved(f"debate-dates-session-{n}-2026-12-18.json") for n in range(1, 10))]
 
 
 @pytest.fixture(scope="session")
