@@ -191,6 +191,8 @@ def test_a_ministry_page_names_its_ministers_today(engine: Engine) -> None:
         # The Bills are not loaded.
         "bills": [],
         "bills_sources": [],
+        # Questions come with the questions step.
+        "questions": None,
     }
     ministries = site.get("/ministries", FETCHED)
     assert ministries["source"] == council

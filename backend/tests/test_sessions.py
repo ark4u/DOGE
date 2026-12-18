@@ -235,8 +235,10 @@ def test_a_sitting_shows_its_date_session_and_sitting_period(engine: Engine) -> 
         # The Bills are not loaded.
         "bills": [],
         "bills_sources": [],
-        # Its attendance list comes with the attendance step, and its papers with the papers step.
+        # Its attendance list comes with the attendance step, its papers with the papers step
+        # and its Questions with the questions step.
         "attendance": None,
+        "questions": None,
         "papers": {
             "date": "2025-03-10",
             "papers": [],

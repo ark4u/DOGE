@@ -1,13 +1,15 @@
-// A Session: its Sitting periods, the Recesses between them, its Sittings, and the Bills
-// the Lok Sabha passed during it.
+// A Session: its Sitting periods, the Recesses between them, its Sittings, the Bills the
+// Lok Sabha passed during it, and how many Questions were answered in it.
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
 import { findSession } from "@/lib/api";
-import { formatRange, formatShortDay } from "@/lib/dates";
+import { formatRange, formatShortDate, formatShortDay } from "@/lib/dates";
 import { format, getMessages, list, plural } from "@/lib/messages";
 import { BillList, BillSources } from "../../BillList";
+import { AnsweredCounts } from "../../SittingQuestions";
 import { SourceNote } from "../../SourceNote";
+
 
 export default async function SessionPage({ params }: PageProps<"/sessions/[session]">) {
   const m = getMessages();
@@ -73,6 +75,30 @@ export default async function SessionPage({ params }: PageProps<"/sessions/[sess
         <SourceNote source={session.debates_source} fetchedAt={m.source.debatesFetchedAt} />
       )}
       <BillSources sources={session.bills_sources} />
+
+      <section className="figure">
+        <h2 className="section-title">{m.questions.title}</h2>
+        {session.questions ? (
+          <>
+            {session.questions.answered > 0 ? (
+              <AnsweredCounts counts={session.questions} />
+            ) : (
+              <p className="note">
+                {session.first_date > session.questions.data_up_to
+                  ? m.questions.sessionNotPublished
+                  : m.questions.sessionNone}
+              </p>
+            )}
+            <p className="note">{m.questions.types}</p>
+            <p className="data-up-to">
+              {format(m.questions.dataUpTo, { date: formatShortDate(session.questions.data_up_to) })}
+            </p>
+            <SourceNote source={session.questions.source} fetchedAt={m.questions.fetchedAt} />
+          </>
+        ) : (
+          <p className="note">{m.questions.notLoadedYet}</p>
+        )}
+      </section>
     </>
   );
 }

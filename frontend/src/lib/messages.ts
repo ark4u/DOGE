@@ -18,6 +18,7 @@ const locale = getMessages().locale;
 const plurals = new Intl.PluralRules(locale);
 const ordinals = new Intl.PluralRules(locale, { type: "ordinal" });
 const conjunction = new Intl.ListFormat(locale, { type: "conjunction" });
+const whole = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
 
 type Forms = { one?: string; two?: string; few?: string; other: string };
 
@@ -28,6 +29,16 @@ function pick(forms: Forms, form: Intl.LDMLPluralRule): string {
 /** Picks a message's plural form for a count, then fills it: {count} is the count. */
 export function plural(forms: Forms, count: number, values: Record<string, string | number> = {}): string {
   return format(pick(forms, plurals.select(count)), { count, ...values });
+}
+
+/** 34720 → "34,720", 117.9 → "118": a number to the nearest whole, as the locale writes it. */
+export function formatWhole(n: number): string {
+  return whole.format(n);
+}
+
+/** Like plural, with {count} written as the locale writes numbers: "34,720 Questions". */
+export function pluralCount(forms: Forms, count: number): string {
+  return plural(forms, count, { count: formatWhole(count) });
 }
 
 /** 18 → "18th", in the interface language. */

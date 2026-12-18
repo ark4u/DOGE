@@ -1,8 +1,8 @@
 // A Member's page. This is its register entry (the design chosen on #4, prototype
 // variant D): the credited official photo, the name and Constituency, then Party "as of",
 // Lok Sabhas and the official profile, then the Offices they hold or held this term and
-// a link to their Person page. Then their Record: Attendance (#6) and the Private Member's
-// Bills they introduced (#10); later tickets add the rest.
+// a link to their Person page. Then their Record: Attendance (#6), the Private Member's
+// Bills they introduced (#10) and their Questions (#8); later tickets add the rest.
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -14,6 +14,7 @@ import { BillList, BillSources } from "../../BillList";
 import { Formatted } from "../../Formatted";
 import { Offices } from "../../Offices";
 import { Photo } from "../../Photo";
+import { Questions } from "../../Questions";
 import { SourceNote } from "../../SourceNote";
 
 const m = getMessages();
@@ -73,6 +74,14 @@ export default async function MemberPage(props: PageProps<"/members/[member]">) 
         <>
           <h2 className="section-title">{m.attendance.title}</h2>
           <p className="note">{m.attendance.notLoaded}</p>
+        </>
+      )}
+      {member.questions && member.time_in_house ? (
+        <Questions questions={member.questions} time={member.time_in_house} memberSlug={member.slug} />
+      ) : (
+        <>
+          <h2 className="section-title">{m.questions.title}</h2>
+          <p className="note">{m.questions.notLoaded}</p>
         </>
       )}
       {member.offices.length > 0 && <Offices offices={member.offices} />}

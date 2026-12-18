@@ -25,8 +25,8 @@ load_at() {
 
 # The calendar, the debate dates of each of its nine Sessions, the Member lists, the
 # answers the offices step reads, every Sitting's attendance list, the Bills lists with the
-# back covers of the Government Bills' texts, and the Lok Sabha's home page with its live
-# video.
+# back covers of the Government Bills' texts, the Lok Sabha's home page with its live
+# video, and every Member's list of Questions (gzipped).
 replays=(--replay /fixtures/session-dates-2026-12-18.json)
 for session in 1 2 3 4 5 6 7 8 9; do
   replays+=(--replay "/fixtures/debate-dates-session-$session-2026-12-18.json")
@@ -35,6 +35,7 @@ for saved in members vacant-constituencies council-of-ministers positions-held s
   leader-of-opposition attendance bills-lok-sabha bills-rajya-sabha bill-texts; do
   replays+=(--replay "/fixtures/$saved-2026-12-18.json")
 done
+replays+=(--replay /fixtures/questions-2026-12-19.json.gz)
 replays+=(--replay /fixtures/lok-sabha-home-2026-12-19.json)
 
 # Each state's tag, and its day and time (IST), for the tests tagged with it. Outside any
@@ -49,7 +50,7 @@ tags=()
 for state in "${states[@]}"; do tags+=("${state%% *}"); done
 
 compose up --detach --build --wait
-load_at "$DOGE_FIXED_NOW" sessions members offices attendance bills video "${replays[@]}"
+load_at "$DOGE_FIXED_NOW" sessions members offices attendance bills video questions "${replays[@]}"
 # The day papers each state's day would have seen, read at that day's time; and, for the
 # Sitting pages' test, those of 1 Dec 2026 read that evening, which first reads 30 Nov.
 for now in "$DOGE_FIXED_NOW" 2026-12-01T21:00:00+05:30; do

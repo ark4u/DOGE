@@ -299,6 +299,77 @@
     },
     "dayFetchedAt": "Attendance list as fetched on {time}"
   },
+  "questions": {
+    "title": "Questions",
+    "count": {
+      "one": "{count} Question",
+      "other": "{count} Questions"
+    },
+    "asked": "Asked {questions}",
+    "split": "{starred} starred and {unstarred} unstarred",
+    "joint": "{joint} of them jointly with other MPs. A joint Question counts for every MP named on it.",
+    "houseAverage": "House average for the same number of Sittings: {asked} ({starred} starred, {unstarred} unstarred), over {members} Members, each measured over their own time in the House.",
+    "leftOutWhile": "Left out: {sittings} at which Questions were answered while they were {office}.",
+    "leftOut": "Left out: {sittings} at which Questions were answered.",
+    "allLeftOut": "Left out: all {sittings} of their time in the House at which Questions were answered.",
+    "noneAnswered": "No Questions were answered in their time in the House, {range}.",
+    "noneAnsweredYet": "No answers to Questions from their time in the House, {range}, are published yet.",
+    "measuredOver": "Measured over {sittings}: those of their time in the House, {range}, at which Questions were answered. A Question sansad.in dates to a day that was not a Sitting counts too.",
+    "sittings": {
+      "one": "{count} Sitting",
+      "other": "{count} Sittings"
+    },
+    "types": "A starred Question is answered aloud in the House, an unstarred one in writing.",
+    "dataUpTo": "Questions data up to {date}.",
+    "memberFetchedAt": "Their Questions as fetched on {time}",
+    "fetchedAt": "Questions as fetched on {time}",
+    "notLoaded": "Their Questions have not been loaded yet.",
+    "all": "All {questions} they are named on",
+    "with": "with {names}",
+    "sittingTitle": "Questions",
+    "answered": "{questions} answered: {split}.",
+    "sittingNone": "No Questions were answered at this Sitting.",
+    "sittingNotPublished": "The answers to this Sitting’s Questions are not published yet.",
+    "notLoadedYet": "Questions have not been loaded yet.",
+    "starredList": "Starred · {count}",
+    "unstarredList": "Unstarred · {count}",
+    "ministryTitle": "Questions",
+    "ministryIntro": "Questions put to it and answered, by Session.",
+    "ministrySession": "Session {session} · {questions}",
+    "ministryListed": "Answered in Session {session}",
+    "ministryNone": "No Question put to it has been answered in the 18th Lok Sabha yet.",
+    "sessionNone": "No Questions were answered in this Session.",
+    "sessionNotPublished": "The answers to this Session’s Questions are not published yet."
+  },
+  "question": {
+    "title": "{type} Question {number}",
+    "types": {
+      "STARRED": "Starred",
+      "UNSTARRED": "Unstarred"
+    },
+    "typeNotes": {
+      "STARRED": "Starred: answered aloud in the House",
+      "UNSTARRED": "Unstarred: answered in writing"
+    },
+    "short": "{type} {number}",
+    "back": "← Questions answered on {date}",
+    "backToSession": "← Session {session}",
+    "session": "Session {session}",
+    "askedBy": "Asked by",
+    "joint": "A joint Question: every MP named on it asked it.",
+    "noNames": "The Question prints no names; its askers are the MPs whose own lists of Questions include it.",
+    "notMatched": "As printed: {names}. Not every name is matched to an MP here.",
+    "ministry": "Ministry",
+    "answered": "Answered",
+    "notASitting": "Not a Sitting: sansad.in dates this answer to a day that neither the debates nor the calendar give as one.",
+    "type": "Type",
+    "official": "Question and answer",
+    "english": "English (PDF) ↗",
+    "hindi": "Hindi (PDF) ↗",
+    "noLinks": "No official copy is linked yet.",
+    "linksNote": "The question and its answer are the Lok Sabha Secretariat’s; this page links to them and does not copy them.",
+    "fetchedAt": "Question as fetched on {time}"
+  },
   "papers": {
     "kinds": {
       "list_of_business": "List of Business",

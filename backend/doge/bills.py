@@ -191,12 +191,3 @@ def _name_words(name: str) -> list[str]:
     """A name's words in order, without titles, dots or doubled spaces: "Kanimozhi
     Karunanidhi Smt." and "Smt.  Kanimozhi Karunanidhi" give kanimozhi, karunanidhi."""
     return [w for w in re.findall(r"[a-z0-9]+", ascii_fold(name)) if w not in TITLES]
-
-
-def ministry_key(name: str) -> str:
-    """A Ministry's name as the Bills list writes it ("HOME AFFAIRS", "Co-operation",
-    "ATOMIC ENERGY") or as the Offices name it ("Ministry of Home Affairs", "Ministry of
-    Cooperation", "Department of Atomic Energy"), reduced to its letters and digits."""
-    text = re.sub(r"\s*&\s*", " and ", ascii_fold(name).strip())
-    text = re.sub(r"^(?:the\s+)?(?:ministry|department)\s+of\s+", "", text)
-    return re.sub(r"[^a-z0-9]", "", text)
