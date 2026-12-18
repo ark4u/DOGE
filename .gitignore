@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Environment files (keep examples)
+.env
+.env.*
+!.env.example
+
+# Node (frontend/ also has its own .gitignore)
+node_modules/
+
+# Claude Code local state
+.claude/settings.local.json
+.claude/worktrees/
