@@ -76,13 +76,20 @@ def attendance_source(day: date) -> str:
 ATTENDANCE_SOURCES = "attendance/"
 
 
-def questions_source(mpsno: int) -> str:
-    """Each Member's list of Questions is read on its own, so each has its own row."""
-    return f"questions/{mpsno}"
+def questions_source(mpsno: int, session: int | None = None) -> str:
+    """Each Member's list of Questions is read on its own, so each has its own row: for
+    their whole list, or for their list of one Session."""
+    return f"questions/{mpsno}" if session is None else f"{questions_session_sources(session)}{mpsno}"
+
+
+def questions_session_sources(session: int) -> str:
+    """The start shared by the rows of the Members' lists of one Session."""
+    return f"{QUESTIONS_SESSION_SOURCES}{session}/"
 
 
 # All the Members' lists of Questions: the prefix every questions_source shares.
 QUESTIONS_SOURCES = "questions/"
+QUESTIONS_SESSION_SOURCES = "questions/session-"
 
 
 # A date on which the Lok Sabha is scheduled to sit, according to its official calendar.

@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 
 const QUESTIONS_PAGE = "https://sansad.in/ls/questions/questions-and-answers";
 
-test("An MP's Questions, a joint Question they asked, its Ministry, and a Minister's", async ({ page }) => {
+test("An MP's Questions, a joint Question they asked, its Ministry, and a Minister's and the Speaker's", async ({ page }) => {
   await page.goto("/members/5814-dharmapuri-tamil-nadu");
   const figure = page
     .locator("section.figure")
@@ -14,7 +14,7 @@ test("An MP's Questions, a joint Question they asked, its Ministry, and a Minist
   await expect(figure).toContainText("9 starred and 118 unstarred");
   await expect(figure).toContainText("8 of them jointly with other MPs.");
   await expect(figure).toContainText(
-    "House average for the same number of Sittings: 118 (8 starred, 110 unstarred), over 486 Members",
+    "House average for the same number of Sittings: 118 (8 starred, 110 unstarred), over 485 Members",
   );
   await expect(figure).toContainText(
     "Measured over 136 Sittings: those of their time in the House, 24 Jun 2024 – 3 Dec 2026",
@@ -76,6 +76,15 @@ test("An MP's Questions, a joint Question they asked, its Ministry, and a Minist
       .filter({ has: page.getByRole("heading", { level: 2, name: "Questions" }) })
       .locator(".headline"),
   ).toHaveText("Not applicable while Cabinet Minister");
+
+  // Nor does the Speaker, who presides.
+  await page.goto("/members/4716-kota-rajasthan");
+  await expect(
+    page
+      .locator("section.figure")
+      .filter({ has: page.getByRole("heading", { level: 2, name: "Questions" }) })
+      .locator(".headline"),
+  ).toHaveText("Not applicable while Speaker");
 
   // An MP who first sat after the latest answer published: no figure yet, and no Office blamed.
   await page.goto("/members/5837-nagaon-assam");

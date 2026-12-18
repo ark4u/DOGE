@@ -37,11 +37,11 @@ DATA_UP_TO = "2026-08-12"
 # The Sittings of a whole time in the House (24 Jun 2024 to 3 Dec 2026) at which Questions
 # were answered: 136, none in Session 1 and none published after 12 Aug 2026.
 WHOLE_TIME = 136
-# Per Sitting, the mean over the 486 Members it applies to: all but the Ministers, Dharmendra
-# Pradhan among them, and those who left before any Question was answered.
-STARRED_PER_SITTING = 0.056317775
-UNSTARRED_PER_SITTING = 0.810710285
-MEMBERS_AVERAGED = 486
+# Per Sitting, the mean over the 485 Members it applies to: all but the Ministers, Dharmendra
+# Pradhan among them, the Speaker, and those who left before any Question was answered.
+STARRED_PER_SITTING = 0.056433894
+UNSTARRED_PER_SITTING = 0.812381853
+MEMBERS_AVERAGED = 485
 
 
 def house_average(sittings: int) -> dict[str, Any]:
@@ -214,17 +214,22 @@ def test_a_member_whose_time_has_no_answers_published_yet_has_no_figure_and_no_o
     assert page["questions"]["house_average"] is None
 
 
-def test_the_speaker_s_figure_counts_as_any_member_s_until_the_maintainer_decides(site: Site) -> None:
-    # Only a Minister's Office leaves Sittings out (#8). Om Birla asked none as Speaker;
-    # whether the Speaker's Office should leave them out too is the maintainer's call.
-    assert figure(site, OM_BIRLA) == {
+def test_the_speaker_presides_and_asks_none_so_questions_are_not_applicable(site: Site) -> None:
+    page = site.get(OM_BIRLA, FETCHED)
+
+    # Speaker since 26 Jun 2024, before any Question of the 18th Lok Sabha was answered
+    # (#8). Unlike Attendance, where the register's codes count as given.
+    (speaker,) = page["offices"]
+    assert speaker["kind"] == "speaker"
+    assert page["questions"] == {
         "asked": 0,
         "starred": 0,
         "unstarred": 0,
         "joint": 0,
-        "sittings": WHOLE_TIME,
-        "not_applicable": [],
-        "house_average": house_average(WHOLE_TIME),
+        "sittings": 0,
+        "not_applicable": [{"office": speaker, "sittings": WHOLE_TIME}],
+        "house_average": None,
+        "questions": [],
         "data_up_to": DATA_UP_TO,
         "source": QUESTIONS_SOURCE,
     }
@@ -286,12 +291,13 @@ def test_a_ministry_lists_its_questions_by_session(site: Site) -> None:
     assert questions(site, f"{AGRICULTURE}?session=1")["session"] == 8
 
 
-def test_a_ministry_no_office_names_is_shown_as_the_question_gives_it(site: Site) -> None:
-    # Sessions 2 to 5 write "COMMUNICATION" for what Offices call Communications. No name
-    # is guessed: the Question shows it as given, linked to no Ministry.
+def test_a_spelling_of_a_ministry_s_name_is_linked_to_it(site: Site) -> None:
+    # Sessions 2 to 5 write "COMMUNICATION" for what Offices call Communications, a
+    # Ministry never renamed: one spelling, listed in the loader (#8).
     page = site.get("/questions/5-unstarred-2982", FETCHED)
 
-    assert (page["ministry"], page["ministry_as_given"]) == (None, "COMMUNICATION")
+    assert page["ministry"] == {"slug": "communications", "name": "Ministry of Communications"}
+    assert page["ministry_as_given"] == "COMMUNICATION"
 
 
 def test_a_question_links_the_official_question_and_answer_and_shows_only_its_subject(site: Site) -> None:

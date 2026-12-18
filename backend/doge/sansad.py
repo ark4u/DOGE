@@ -559,14 +559,17 @@ class SourceClient:
         fetched = self._get_json(path, params, keep=POSITION_FIELDS)
         return Fetched(fetched.url, fetched.fetched_at, _parse_positions(fetched.url, fetched.value, field))
 
-    def questions_asked_by(self, mpsno: int) -> Fetched[list[AskedQuestion]]:
+    def questions_asked_by(self, mpsno: int, session: int | None = None) -> Fetched[list[AskedQuestion]]:
         """Every Question a Member has asked in the 18th Lok Sabha, alone or jointly, as the
         Questions and answers search lists them by the Member's number (its `memberCode`
-        filter, which the search's own Member list fills with `mpNo`). A Question is listed
-        once it is answered. The list comes in pages; the result is dated by its first."""
+        filter, which the search's own Member list fills with `mpNo`); with `session`,
+        only those of that Session (its `sessionNumber` filter). A Question is listed once
+        it is answered. The list comes in pages; the result is dated by its first."""
+
         def page(number: int) -> tuple[Fetched[Any], list[AskedQuestion], int]:
             params: dict[str, str | int] = {
                 "loksabhaNo": LOK_SABHA,
+                **({"sessionNumber": session} if session is not None else {}),
                 "memberCode": mpsno,
                 "pageNo": number,
                 "pageSize": QUESTIONS_PAGE_SIZE,
@@ -585,6 +588,8 @@ class SourceClient:
             questions += listed
         if len(questions) != total:
             raise ShapeChanged(first.url, f"the list gives {len(questions)} of the {total} Questions it counts")
+        if session is not None and (other := next((q for q in questions if q.session != session), None)):
+            raise ShapeChanged(first.url, f"the list for Session {session} gives a Question of Session {other.session}")
         return Fetched(first.url, first.fetched_at, questions)
 
     def office_holders(self, page: OfficePage) -> Fetched[OfficeHolders]:

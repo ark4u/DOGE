@@ -104,4 +104,4 @@ _Avoid_: presence
 The average of a figure across the Members it applies to, each measured over their own time in the House.
 
 **Not applicable**:
-How a figure is shown for the Sittings on which a Member held an Office it does not apply to (a Minister asks no Questions): "not applicable while <Office>", never zero. Those Sittings are left out of the figure and of the House average.
+How a figure is shown for the Sittings on which a Member held an Office it does not apply to (a Minister asks no Questions, and the Speaker, who presides, asks none either): "not applicable while <Office>", never zero. Those Sittings are left out of the figure and of the House average.

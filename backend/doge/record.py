@@ -168,10 +168,12 @@ def not_required_while(days: Iterable[date], offices: Iterable[HeldOffice]) -> M
     return measure_over(days, offices, not_while=frozenset(OfficeKind))
 
 
-# The Offices whose holders ask no Questions: a Minister answers them (ADR 0002). While a
-# Member holds one, Questions are "not applicable". Whether any other Office, such as the
-# Speaker's, also asks none is for the maintainer to decide (#8); until then it counts.
-QUESTIONS_NOT_WHILE = frozenset({OfficeKind.MINISTER})
+# The Offices whose holders ask no Questions: a Minister answers them (ADR 0002), and the
+# Speaker presides and by convention asks none. While a Member holds one, Questions are
+# "not applicable". The maintainer decided this on #8. It differs from Attendance, where
+# the register's codes count as given, the Speaker's included; the Leader of the
+# Opposition asks Questions, and counts.
+QUESTIONS_NOT_WHILE = frozenset({OfficeKind.MINISTER, OfficeKind.SPEAKER})
 
 
 @dataclass(frozen=True)

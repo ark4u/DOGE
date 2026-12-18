@@ -27,13 +27,14 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 from doge import CONSTITUENCIES, FIRST_SITTING, LOK_SABHA
 from doge.archive import RawArchive
 from doge.bills import Bill, InCharge, Match, Names, describe, in_charge, merge, text_as_introduced
-from doge.clock import IST, clock_from_env
+from doge.clock import IST, clock_from_env, today
 from doge.db import (
     BILLS,
     DEPUTY_SPEAKER,
     LEADER_OF_THE_OPPOSITION,
     MEMBERS,
     MINISTERS,
+    QUESTIONS_SESSION_SOURCES,
     QUESTIONS_SOURCES,
     SITTING_DAYS,
     SPEAKER,
@@ -56,6 +57,7 @@ from doge.db import (
     photo,
     question,
     question_asker,
+    questions_session_sources,
     questions_source,
     record_source,
     sitting,
@@ -1019,6 +1021,13 @@ def load_questions(engine: Engine, client: SourceClient) -> int:
     the offices step to link each Question to its Ministry, and the sessions and
     attendance steps to check Questions against the Sittings and the Members' times.
 
+    The first run reads every Member's whole list. Later runs read only the Session
+    underway, the one whose Questions are being answered, and replace only its Questions;
+    the first run after a Session ends reads every whole list once more, to take in
+    answers published after its last Sitting. Between Sessions, once that is done, there
+    is nothing to read. So the step is run daily (docs/loader-schedule.md): in a Session a
+    run is about 545 small requests, and the whole lists are read once per Session.
+
     Where the lists disagree with each other, with the names a Question prints, with the
     Sittings or with the Offices, the disagreement is reported and the lists are loaded as
     they are. Every list is read and checked before anything is written, so one that
@@ -1031,6 +1040,7 @@ def load_questions(engine: Engine, client: SourceClient) -> int:
         ministries = {
             ministry_key(row.name): row.id for row in connection.execute(select(ministry.c.id, ministry.c.name))
         }
+        reading = _lists_to_read(connection, today(client.clock))
         sittings = dict(
             connection.execute(select(sitting.c.date, sitting.c.session).where(sitting.c.lok_sabha == LOK_SABHA)).all()
         )
@@ -1048,10 +1058,13 @@ def load_questions(engine: Engine, client: SourceClient) -> int:
     if not members:
         log.warning("No Members are loaded, so no Questions are: run the members step first")
         return 0
+    if reading is None:
+        return 0
+    session = reading.session
     memberships: dict[int, list[int]] = {}
     for row in members:
         memberships.setdefault(row.mpsno, []).append(row.id)
-    lists = {mpsno: client.questions_asked_by(mpsno) for mpsno in sorted(memberships)}
+    lists = {mpsno: client.questions_asked_by(mpsno, session) for mpsno in sorted(memberships)}
 
     found: dict[tuple[int, QuestionType, int], AskedQuestion] = {}
     askers: dict[tuple[int, QuestionType, int], set[int]] = {}
@@ -1098,7 +1111,10 @@ def load_questions(engine: Engine, client: SourceClient) -> int:
     _check_askers(asked, times, offices)
 
     with engine.begin() as connection:
-        connection.execute(delete(question).where(question.c.lok_sabha == LOK_SABHA))
+        replaced = question.c.lok_sabha == LOK_SABHA
+        if session is not None:
+            replaced &= question.c.session == session
+        connection.execute(delete(question).where(replaced))
         ids: dict[str, int] = {}
         if found:
             ids = dict(
@@ -1113,7 +1129,7 @@ def load_questions(engine: Engine, client: SourceClient) -> int:
                             "slug": _question_slug(q.session, q.type, q.number),
                             "answer_date": q.answer_date,
                             "subject": q.subject,
-                            "ministry_id": ministries.get(ministry_key(q.ministry)),
+                            "ministry_id": ministries.get(_question_ministry_key(q.ministry)),
                             "ministry_as_given": q.ministry,
                             "askers_as_given": list(q.askers),
                             "pdf_url": q.pdf_url,
@@ -1132,15 +1148,72 @@ def load_questions(engine: Engine, client: SourceClient) -> int:
                     for member_id, _, q in asked
                 ],
             )
-        connection.execute(delete(record_source).where(record_source.c.record_type.startswith(QUESTIONS_SOURCES)))
+        stale = QUESTIONS_SOURCES if session is None else questions_session_sources(session)
+        connection.execute(delete(record_source).where(record_source.c.record_type.startswith(stale)))
         connection.execute(
             insert(record_source),
             [
-                {"record_type": questions_source(mpsno), "url": fetched.url, "fetched_at": fetched.fetched_at}
+                {"record_type": questions_source(mpsno, session), "url": fetched.url, "fetched_at": fetched.fetched_at}
                 for mpsno, fetched in lists.items()
             ],
         )
     return len(found)
+
+
+@dataclass(frozen=True)
+class ListsToRead:
+    """The Members' lists of Questions a run reads: their whole lists (no `session`), or
+    their lists of one Session."""
+
+    session: int | None = None
+
+
+def _lists_to_read(connection: Connection, day: date) -> ListsToRead | None:
+    """Which lists of Questions a run on `day` reads, or None if there is nothing to read.
+    The whole lists are read on the first run, and on the first run after a Session ends;
+    otherwise the lists of the Session underway, the one with a Sitting period that `day`
+    falls in."""
+    whole = connection.execute(
+        select(func.min(record_source.c.fetched_at)).where(
+            record_source.c.record_type.startswith(QUESTIONS_SOURCES),
+            ~record_source.c.record_type.startswith(QUESTIONS_SESSION_SOURCES),
+        )
+    ).scalar_one()
+    if whole is None:
+        log.info("Reading every Member's whole list of Questions: none has been read yet")
+        return ListsToRead()
+    ends = dict(
+        connection.execute(
+            select(sitting_period.c.session, func.max(sitting_period.c.last_date))
+            .where(sitting_period.c.lok_sabha == LOK_SABHA)
+            .group_by(sitting_period.c.session)
+        ).all()
+    )
+    if not ends:
+        log.warning("No Sitting periods are loaded to tell which Session is underway, so every whole list is read")
+        return ListsToRead()
+    read_on = whole.astimezone(IST).date()
+    if ended := [n for n, last in ends.items() if read_on <= last < day]:
+        log.info(
+            "Reading every Member's whole list of Questions again: Session %d has ended since they were read on %s",
+            max(ended), read_on,
+        )  # fmt: skip
+        return ListsToRead()
+    underway = connection.execute(
+        select(sitting_period.c.session).where(
+            sitting_period.c.lok_sabha == LOK_SABHA,
+            sitting_period.c.first_date <= day,
+            sitting_period.c.last_date >= day,
+        )
+    ).scalar()
+    if underway is None:
+        log.info(
+            "No Session is underway, and every whole list of Questions was read on %s, after the last ended: "
+            "nothing to read", read_on,
+        )  # fmt: skip
+        return None
+    log.info("Reading only Session %d's Questions, as it is underway", underway)
+    return ListsToRead(underway)
 
 
 def _question_slug(session: int, kind: QuestionType, number: int) -> str:
@@ -1148,13 +1221,33 @@ def _question_slug(session: int, kind: QuestionType, number: int) -> str:
     return f"{session}-{kind.lower()}-{number}"
 
 
+# Ministries the Questions name in a spelling no Office uses, each with the name of the
+# Ministry it is a spelling of (decided on #8). Only a spelling: a Ministry since renamed
+# is never one, so its old name stays unlinked, as in the Bills.
+QUESTION_MINISTRY_SPELLINGS = {"COMMUNICATION": "Ministry of Communications"}
+_SPELT = {ministry_key(written): name for written, name in QUESTION_MINISTRY_SPELLINGS.items()}
+
+
+def _question_ministry_key(name: str) -> str:
+    """The key of the Ministry a Question names, a spelling taken as that Ministry's."""
+    key = ministry_key(name)
+    return ministry_key(_SPELT[key]) if key in _SPELT else key
+
+
 def _check_question_ministries(questions: Iterable[AskedQuestion], ministries: Mapping[str, int]) -> None:
-    """Reports the Ministries Questions are put to that no Office names, which are shown as
-    the Questions write them, unlinked: a Ministry's name is never guessed."""
+    """Reports the Questions linked to a Ministry by a spelling of its name, and the
+    Ministries Questions are put to that no Office names, which are shown as the Questions
+    write them, unlinked: a Ministry's name is never guessed."""
     if not ministries:
         log.warning("No Ministries are loaded, so no Question is linked to its Ministry: run the offices step first")
         return
-    unlinked = Counter(q.ministry for q in questions if ministry_key(q.ministry) not in ministries)
+    spelt = Counter(q.ministry for q in questions if ministry_key(q.ministry) in _SPELT)
+    for name, count in sorted(spelt.items()):
+        log.warning(
+            "%d Questions are put to %r, taken as a spelling of the %s (QUESTION_MINISTRY_SPELLINGS)",
+            count, name, _SPELT[ministry_key(name)],
+        )  # fmt: skip
+    unlinked = Counter(q.ministry for q in questions if _question_ministry_key(q.ministry) not in ministries)
     for name, count in sorted(unlinked.items()):
         log.warning(
             "%d Questions are put to %r, which no Office loaded names; they are not linked to a Ministry", count, name
