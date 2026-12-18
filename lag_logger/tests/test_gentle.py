@@ -9,8 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
-from conftest import at
-from test_run import CONFIG, sitting_22_dec
+from conftest import CONFIG, at, sitting_22_dec
 
 from lag_logger import FetchError, HttpTransport, run_once
 
@@ -43,8 +42,9 @@ class Recorder(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         Recorder.user_agents.append(self.headers["User-Agent"])
-        status = 403 if self.path.startswith("/refused") else 200
-        self.send_response(status)
+        self.send_response(403 if self.path == "/refused" else 200)
+        if self.path == "/cut-off":  # promises more than it sends, then closes
+            self.send_header("Content-Length", "100")
         self.end_headers()
         self.wfile.write(b"[]")
 
@@ -62,12 +62,14 @@ def local_server() -> Iterator[str]:
     server.server_close()
 
 
-def test_the_real_transport_names_the_project_and_reports_a_refusal(local_server: str) -> None:
+def test_the_real_transport_names_the_project_and_reports_a_refusal_or_a_cut_off_answer(local_server: str) -> None:
     transport = HttpTransport(timeout_seconds=5)
 
     assert transport.get(f"{local_server}/api") == b"[]"
     with pytest.raises(FetchError, match="HTTP 403"):
         transport.get(f"{local_server}/refused")
+    with pytest.raises(FetchError, match="no answer"):
+        transport.get(f"{local_server}/cut-off")
 
+    assert len(Recorder.user_agents) == 3
     assert all("DOGE" in ua and "https://github.com/ark4u/DOGE" in ua for ua in Recorder.user_agents)
-    assert len(Recorder.user_agents) == 2

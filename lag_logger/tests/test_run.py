@@ -5,34 +5,20 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from conftest import Replay, at, fixture, rows
+from conftest import (
+    BULLETIN_2_PDF,
+    CONFIG,
+    Replay,
+    at,
+    calendar_18_dec,
+    fixture,
+    no_wait,
+    questions_answered_22_dec,
+    rows,
+    sitting_22_dec,
+)
 
-from lag_logger import SESSION_9, run_once
-
-# The tests replay responses captured on 18 Dec, so they open the window then.
-CONFIG = replace(SESSION_9, window_start=at("2026-12-18 00:00"), delay_seconds=0)
-
-BULLETIN_2_PDF = "https://sansad.in/getFile/dms/fetch/00000000-0000-0000-0000-000000000018?source=dsp2"
-
-
-def no_wait(seconds: float) -> None:
-    pass
-
-
-def calendar_18_dec(bulletin_2_published: bool) -> Replay:
-    """sansad.in on 18 Dec, before or after that day's Bulletin Part II is published."""
-    monthly = fixture("monthly-calendar-2026-12.json")
-    today = fixture("daily-calendar-2026-12-18.json")
-    if bulletin_2_published:
-        monthly["bulletin2Dates"]["dates"].insert(0, "18/12/2026")
-        today["bulletin2Url"] = {"name": "Bulletin-II", "date": "18/12/2026", "url": BULLETIN_2_PDF, "fileType": "PDF"}
-    return (
-        Replay()
-        .on("api_ls/ppHome/MonthlyCalendar", monthly, month="12", year="2026")
-        .on("api_ls/ppHome/DailyCalendar", today, month="12", year="2026", day="18")
-        .on("api_ls/ppHome/DailyCalendar", fixture("daily-calendar-2026-12-21.json"), month="12", year="2026", day="21")
-        .on("api_rs/legislation/getBills", fixture("bills-by-lok-sabha-passage.json"))
-    )
+from lag_logger import run_once
 
 
 def test_an_item_seen_on_several_runs_is_recorded_once_at_its_first_seen_time(data_dir: Path) -> None:
@@ -55,33 +41,6 @@ def test_an_item_seen_on_several_runs_is_recorded_once_at_its_first_seen_time(da
             "source_url": BULLETIN_2_PDF,
         }
     ]
-
-
-def sitting_22_dec(slices: int, answered: set[int]) -> Replay:
-    """sansad.in during the 22 Dec Sitting.
-
-    The debate and Question responses are the saved Session 8 ones, moved to
-    22 Dec: the first `slices` hourly PDFs are out, and only the Questions
-    numbered in `answered` have their answer files.
-    """
-    debates = fixture("uncorrected-debate-pdfs-2026-12-01.json")
-    hourly = [d for d in debates if d["fileName"] != "Full Day"][:slices]
-    questions = fixture("questions-2026-08-12.json")
-    for q in questions[0]["listOfQuestions"]:
-        q["date"], q["sessionNo"] = "22.12.2026", "9"
-        if q["quesNo"] not in answered:
-            for key in ("questionsFilePath", "questionsFilePathHindi", "questionsDocPath", "questionsDocPathHindi"):
-                q[key] = None
-    return (
-        Replay()
-        .on("api_ls/ppHome/MonthlyCalendar", fixture("monthly-calendar-2026-12.json"), month="12", year="2026")
-        .on("api_ls/ppHome/DailyCalendar", fixture("daily-calendar-2026-12-18.json"), month="12", year="2026")
-        .on("api_ls/debate/uncorrected-debate-pdfs", hourly, lsno="18", sessionNo="9", debateDate="22/12/2026")
-        .on("api_ls/debate/uncorrected-debate-pdfs", fixture("uncorrected-debate-pdfs-empty.json"), debateDate="21/12/2026")
-        .on("api_ls/question/qetFilteredQuestionsAns", questions, loksabhaNo="18", sessionNumber="9", answerdate="22.12.2026")
-        .on("api_ls/question/qetFilteredQuestionsAns", fixture("questions-empty.json"), answerdate="21.12.2026")
-        .on("api_rs/legislation/getBills", fixture("bills-by-lok-sabha-passage.json"))
-    )
 
 
 def test_hourly_debates_questions_and_answer_files_are_recorded_when_they_first_appear(data_dir: Path) -> None:
@@ -112,8 +71,8 @@ def test_hourly_debates_questions_and_answer_files_are_recorded_when_they_first_
     )
     assert ("answer_file", "starred 359") not in recorded
 
-    kinds = [(r["kind"], r["item"]) for r in rows(data_dir)]
-    assert len(kinds) == len(set(kinds))
+    keys = [(r["kind"], r["item"]) for r in rows(data_dir)]
+    assert len(keys) == len(set(keys))
 
 
 def test_bill_stages_dated_inside_the_window_are_recorded_and_older_ones_are_not(data_dir: Path) -> None:
@@ -156,25 +115,23 @@ def test_a_run_started_by_hand_ignores_the_window(data_dir: Path) -> None:
     assert [r["run_at_ist"] for r in rows(data_dir, "runs.csv")] == ["2026-12-18T09:00:00+05:30"]
 
 
-def test_earlier_sitting_days_are_checked_in_turn_for_late_debates_and_answers(data_dir: Path) -> None:
-    # On 24 Dec the earlier Sitting days are 21, 22 and 23 Dec.
-    asked: list[str] = []
-    for time in ["2026-12-24 10:00", "2026-12-24 10:15", "2026-12-24 10:30", "2026-12-24 10:45"]:
+def test_an_answer_file_published_days_after_its_sitting_is_recorded_within_a_few_runs(data_dir: Path) -> None:
+    # On 24 Dec the earlier Sitting days, 21, 22 and 23 Dec, are checked one per run, in order.
+    # The answer to starred Question 360, asked on 22 Dec, is already out.
+    times = ["2026-12-24 10:00", "2026-12-24 10:15", "2026-12-24 10:30"]
+    for time in times:
         sansad = (
             Replay()
             .on("api_ls/ppHome/MonthlyCalendar", fixture("monthly-calendar-2026-12.json"))
             .on("api_ls/ppHome/DailyCalendar", fixture("daily-calendar-2026-12-18.json"))
             .on("api_ls/debate/uncorrected-debate-pdfs", fixture("uncorrected-debate-pdfs-empty.json"))
             .on("api_ls/question/qetFilteredQuestionsAns", fixture("questions-empty.json"))
+            .on("api_ls/question/qetFilteredQuestionsAns", questions_answered_22_dec({360}), answerdate="22.12.2026")
             .on("api_rs/legislation/getBills", fixture("bills-by-lok-sabha-passage.json"))
         )
         run_once(sansad, lambda: at(time), data_dir, config=CONFIG, sleep=no_wait)
         assert sansad.unmatched == []
-        asked.append(",".join(sorted(u.split("answerdate=")[1] for u in sansad.requests if "answerdate=" in u)))
 
-    assert asked == [
-        "21.12.2026,24.12.2026",
-        "22.12.2026,24.12.2026",
-        "23.12.2026,24.12.2026",
-        "21.12.2026,24.12.2026",
-    ]
+    [answer] = [r for r in rows(data_dir) if r["kind"] == "answer_file"]
+    assert (answer["item"], answer["for_date"]) == ("starred 360", "2026-12-22")
+    assert answer["first_seen_ist"] == "2026-12-24T10:15:00+05:30"

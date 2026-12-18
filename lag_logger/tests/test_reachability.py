@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import Refusing, at, rows
-from test_run import CONFIG, no_wait, sitting_22_dec
+from conftest import Refusing, at, fixture, no_wait, rows, sitting_22_dec
 
-from lag_logger import main, run_once
+from lag_logger import main
 
 
 def test_a_run_that_sansad_refuses_says_so_and_fails(data_dir: Path) -> None:
@@ -29,16 +28,29 @@ def test_a_run_that_sansad_refuses_says_so_and_fails(data_dir: Path) -> None:
     assert rows(data_dir) == []
 
 
-def test_one_endpoint_changing_shape_does_not_stop_the_others(data_dir: Path) -> None:
+def test_a_changed_response_shape_fails_the_run_but_does_not_stop_the_other_requests(data_dir: Path) -> None:
     sansad = sitting_22_dec(slices=1, answered=set())
-    sansad.routes.insert(0, ("api_ls/question/qetFilteredQuestionsAns", {"answerdate": "22.12.2026"}, {"error": "new shape"}))
+    sansad.on("api_ls/question/qetFilteredQuestionsAns", {"error": "new shape"}, answerdate="22.12.2026")
 
-    result = run_once(sansad, lambda: at("2026-12-22 12:15"), data_dir, config=CONFIG, sleep=no_wait)
+    code = main(["--data-dir", str(data_dir)], transport=sansad, clock=lambda: at("2026-12-22 12:15"), sleep=no_wait)
 
-    assert result.answered == result.requests
-    assert any(f.startswith("questions 2026-12-22: unexpected response") for f in result.failures)
+    assert code == 1
     recorded = {(r["kind"], r["item"]) for r in rows(data_dir)}
     assert ("uncorrected_debate", "2026-12-22 11:00AM to 12:00PM") in recorded
-    assert not [k for k in recorded if k[0] == "question"]
+    assert not [key for key in recorded if key[0] == "question"]
     [run] = rows(data_dir, "runs.csv")
-    assert "questions 2026-12-22: unexpected response" in run["failures"]
+    assert run["answered"] == run["requests"]
+    assert "questions 2026-12-22: unexpected response shape" in run["failures"]
+
+
+def test_a_request_sansad_refuses_among_answered_ones_is_noted_without_failing_the_run(data_dir: Path) -> None:
+    sansad = sitting_22_dec(slices=1, answered=set())
+    sansad.routes = [r for r in sansad.routes if "getBills" not in r[0]]
+    sansad.on("api_rs/legislation/getBills", fixture("bills-by-lok-sabha-passage.json"), sortOn="billIntroducedDate")
+    sansad.on("api_rs/legislation/getBills", fixture("bills-by-lok-sabha-passage.json"), sortOn="billPassedInRSDate")
+
+    code = main(["--data-dir", str(data_dir)], transport=sansad, clock=lambda: at("2026-12-22 12:15"), sleep=no_wait)
+
+    assert code == 0
+    [run] = rows(data_dir, "runs.csv")
+    assert run["failures"] == "bills by billPassedInLSDate: HTTP 404"

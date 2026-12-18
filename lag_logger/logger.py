@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import http.client
 import json
 import sys
 import time
@@ -74,8 +75,8 @@ class HttpTransport:
             raise FetchError(f"HTTP {e.code}") from e
         except urllib.error.URLError as e:
             raise FetchError(f"no answer ({e.reason})") from e
-        except OSError as e:  # timeouts and dropped connections
-            raise FetchError(f"no answer ({e})") from e
+        except (OSError, http.client.HTTPException) as e:  # timeouts, dropped or cut-off connections
+            raise FetchError(f"no answer ({type(e).__name__}: {e})") from e
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,8 @@ class RunResult:
     requests: int = 0
     # Requests that came back as JSON.
     answered: int = 0
+    # Answers not shaped as expected: a sign that sansad.in changed, so the run fails.
+    unexpected: int = 0
     new_items: int = 0
     failures: list[str] = field(default_factory=list)
 
@@ -165,7 +168,7 @@ T = TypeVar("T")
 
 
 class Sansad:
-    """Sequential, paced requests; a failed or reshaped response is noted and skipped."""
+    """Sequential, paced requests; a failed or unexpected response is noted and skipped."""
 
     def __init__(self, transport: Transport, sleep: Callable[[float], None], delay: float) -> None:
         self.transport = transport
@@ -174,6 +177,7 @@ class Sansad:
         self.result = RunResult()
 
     def read(self, what: str, parse: Callable[[Any, str], T], path: str, **params: str | int) -> T | None:
+        """GET one endpoint and parse its JSON; None if sansad.in did not answer or the answer was unexpected."""
         url = f"{SANSAD}/{path}?{urlencode(params, safe='/')}"
         if self.result.requests:
             self.sleep(self.delay)
@@ -190,8 +194,12 @@ class Sansad:
         try:
             return parse(body, url)
         except (KeyError, IndexError, TypeError, AttributeError, ValueError) as e:
-            self.result.failures.append(f"{what}: unexpected response shape ({type(e).__name__}: {e})")
+            self.unexpected(what, f"unexpected response shape ({type(e).__name__}: {e})")
             return None
+
+    def unexpected(self, what: str, problem: str) -> None:
+        self.result.unexpected += 1
+        self.result.failures.append(f"{what}: {problem}")
 
 
 def parse_date(text: str) -> date:
@@ -240,7 +248,7 @@ class Month:
     papers: list[Observation]
 
 
-def month_calendar(monthly: Any, url: str) -> Month:
+def parse_month_calendar(monthly: Any, url: str) -> Month:
     """The month's Sitting days, and every paper it lists, linked to its day's calendar."""
     papers = []
 
@@ -256,7 +264,7 @@ def month_calendar(monthly: Any, url: str) -> Month:
     return Month({parse_date(d) for d in monthly["sessionDates"] or []}, papers)
 
 
-def day_calendar(day: date) -> Callable[[Any, str], list[Observation]]:
+def parse_day_calendar(day: date) -> Callable[[Any, str], list[Observation]]:
     def parse(daily: Any, url: str) -> list[Observation]:
         found = []
         for entry in daily["listOfBusinessUrls"] or []:
@@ -274,7 +282,7 @@ def day_calendar(day: date) -> Callable[[Any, str], list[Observation]]:
 # --- Uncorrected debates and Questions ------------------------------------------
 
 
-def hourly_debates(day: date) -> Callable[[Any, str], list[Observation]]:
+def parse_debates(day: date) -> Callable[[Any, str], list[Observation]]:
     """The hourly uncorrected debate PDFs of one Sitting, and its "Full Day" file."""
 
     def parse(pdfs: Any, url: str) -> list[Observation]:
@@ -288,13 +296,14 @@ def hourly_debates(day: date) -> Callable[[Any, str], list[Observation]]:
 
 
 @dataclass
-class AnswerDate:
+class QuestionsPage:
     found: list[Observation]
+    # Questions on this page, and how many sansad.in says there are for the date.
     listed: int
     total: int
 
 
-def questions_answered_on(response: Any, url: str) -> AnswerDate:
+def parse_questions(response: Any, url: str) -> QuestionsPage:
     """Questions listed for one answer date, and those whose answer file is present."""
     page = response[0]
     found = []
@@ -304,7 +313,7 @@ def questions_answered_on(response: Any, url: str) -> AnswerDate:
         found.append(Observation("question", item, day, url))
         if q.get("questionsFilePath"):
             found.append(Observation("answer_file", item, day, q["questionsFilePath"]))
-    return AnswerDate(found, len(page["listOfQuestions"]), int(page.get("totalRecordSize") or 0))
+    return QuestionsPage(found, len(page["listOfQuestions"]), int(page.get("totalRecordSize") or 0))
 
 
 # --- Bills ---------------------------------------------------------------------------
@@ -332,7 +341,7 @@ BILL_FILTERS = [
 ]  # fmt: skip
 
 
-def bill_stages(since: date) -> Callable[[Any, str], list[Observation]]:
+def parse_bill_stages(since: date) -> Callable[[Any, str], list[Observation]]:
     """Each stage a Bill reached on or after `since`, one item per Bill and stage."""
 
     def parse(response: Any, url: str) -> list[Observation]:
@@ -374,7 +383,7 @@ def run_once(
 
     month = sansad.read(
         "monthly calendar",
-        month_calendar,
+        parse_month_calendar,
         "api_ls/ppHome/MonthlyCalendar",
         month=today.month,
         year=today.year,
@@ -387,7 +396,7 @@ def run_once(
         found += (
             sansad.read(
                 f"daily calendar {day}",
-                day_calendar(day),
+                parse_day_calendar(day),
                 "api_ls/ppHome/DailyCalendar",
                 month=day.month,
                 year=day.year,
@@ -409,7 +418,7 @@ def run_once(
         found += (
             sansad.read(
                 f"uncorrected debates {day}",
-                hourly_debates(day),
+                parse_debates(day),
                 "api_ls/debate/uncorrected-debate-pdfs",
                 lsno=config.lok_sabha,
                 sessionNo=config.session,
@@ -419,9 +428,9 @@ def run_once(
             or []
         )
     for day in days:
-        answers = sansad.read(
+        page = sansad.read(
             f"questions {day}",
-            questions_answered_on,
+            parse_questions,
             "api_ls/question/qetFilteredQuestionsAns",
             loksabhaNo=config.lok_sabha,
             sessionNumber=config.session,
@@ -430,17 +439,17 @@ def run_once(
             locale="en",
             answerdate=day.strftime("%d.%m.%Y"),
         )
-        if answers:
-            found += answers.found
-            if answers.total > answers.listed:
-                sansad.result.failures.append(f"questions {day}: one page held {answers.listed} of {answers.total}")
+        if page:
+            found += page.found
+            if page.total > page.listed:
+                sansad.unexpected(f"questions {day}", f"one page held {page.listed} of {page.total}")
 
     since = config.window_start.astimezone(IST).date()
     for order in BILL_ORDERS:
         found += (
             sansad.read(
                 f"bills by {order}",
-                bill_stages(since),
+                parse_bill_stages(since),
                 "api_rs/legislation/getBills",
                 **dict.fromkeys(BILL_FILTERS, ""),
                 page=1,
@@ -490,5 +499,8 @@ def main(
         print(f"  {failure}", file=sys.stderr)
     if result.answered == 0:
         print("sansad.in answered none of this run's requests.", file=sys.stderr)
+        return 1
+    if result.unexpected:
+        print("sansad.in answered in an unexpected shape; the logger needs a look.", file=sys.stderr)
         return 1
     return 0

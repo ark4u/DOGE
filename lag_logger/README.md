@@ -28,9 +28,9 @@ The earlier Sitting day changes from run to run, so every past Sitting of the mo
 | `first_seen_ist` | The time of the run that first saw it, in IST |
 | `source_url` | The PDF when sansad.in gives one; otherwise the sansad.in address that lists the item |
 
-`runs.csv`, one row per run: its time, what started it, how many requests were made and answered, how many new items it found, and any failures. A run in which sansad.in answered nothing fails the workflow, so GitHub emails the maintainer.
+`runs.csv`, one row per run: its time, what started it, how many requests were made and answered, how many new items it found, and any failures. A run fails the workflow, so GitHub emails the maintainer, when sansad.in answered none of its requests, or when an answer was not shaped as expected (the endpoints are undocumented and can change, ADR 0003); the other requests still run and their items are still saved. A request that fails on its own is only noted, since the next run asks again.
 
-First-seen times are upper bounds: an item can appear up to 15 minutes (or a GitHub scheduling delay) before the run that sees it. Items seen by the very first run were already there, so their delay is unknown.
+First-seen times are upper bounds: an item can appear up to 15 minutes (or a GitHub scheduling delay) before the run that sees it. Items seen by the very first run were already there, so their delay is unknown. An item is recorded once, so a paper re-issued under the same date and kind (a new PDF for the same Bulletin, say) is not recorded again. Unlike the loader ADR 0003 describes, the logger keeps no raw responses: it records only what it saw and when.
 
 ## Running it
 
@@ -46,11 +46,16 @@ uv run --no-project --with pytest python -m pytest lag_logger/tests
 
 ### If GitHub's runners are refused
 
-Run it every 15 minutes from the maintainer's machine instead, saving to the same branch (from the repo root; stop with Ctrl-C):
+Stop the workflow, so it no longer pushes its failed runs to `lag-log`, and run the logger every 15 minutes from the maintainer's machine instead, saving to the same branch. From the repo root:
 
 ```bash
-git fetch origin lag-log && git worktree add ../DOGE-lag-log lag-log
-while true; do python3 -m lag_logger --data-dir ../DOGE-lag-log --trigger local; (cd ../DOGE-lag-log && git add observations.csv runs.csv && git commit -qm "Lag log run (local)" && git push -q origin HEAD:lag-log); sleep 900; done
+gh workflow disable lag-logger.yml && git fetch origin lag-log && git worktree add ../DOGE-lag-log lag-log
+```
+
+Then leave this running (stop it with Ctrl-C):
+
+```bash
+while true; do python3 -m lag_logger --data-dir ../DOGE-lag-log --trigger local; (cd ../DOGE-lag-log && git add observations.csv runs.csv && git commit -qm "Lag log run (local)" && git pull -q --rebase origin lag-log && git push -q origin HEAD:lag-log); sleep 900; done
 ```
 
 After Session 9, disable the workflow (`gh workflow disable lag-logger.yml`) and add a summary of the observed delays to `docs/research/parliament-data-sources.md`.
