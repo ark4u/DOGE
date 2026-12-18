@@ -4,23 +4,28 @@ database for the web app (ADR 0005), and it takes "now" from an injected clock."
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Sequence
 from itertools import pairwise
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel
-from sqlalchemy import Connection, Engine, Subquery, and_, func, select
+from sqlalchemy import ColumnElement, Connection, Engine, Subquery, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from doge import LOK_SABHA
 from doge.clock import IST, Clock, today
 from doge.db import (
     MEMBERS,
+    MINISTERS,
     SITTING_DAYS,
     VACANT_CONSTITUENCIES,
     constituency,
     member,
+    ministry,
+    office,
+    office_ministry,
     party,
     party_snapshot,
     person,
@@ -29,18 +34,21 @@ from doge.db import (
     sitting_day,
     sitting_period,
 )
+from doge.offices import MinisterLevel, OfficeKind
+from doge.sansad import SANSAD, House, profile_url
 from doge.search import Searchable, search
 from doge.slugs import slugify
 
 CREDIT = "Lok Sabha Secretariat"
-# sansad.in's own page for what the Member list says, for citizens to check: the API
-# answer behind it also carries personal details, so we do not link to that.
+RAJYA_SABHA_CREDIT = "Rajya Sabha Secretariat"
+# sansad.in's own pages for what the Member list and the Council of Ministers list say,
+# for citizens to check: the API answers behind them also carry personal details, so
+# we do not link to those.
 MEMBERS_PAGE = "https://sansad.in/ls/members"
+COUNCIL_PAGE = "https://sansad.in/ls/members/in-council-of-ministers"
 
-
-def profile_url(mpsno: int) -> str:
-    """A Member's official sansad.in profile, which has their contact details (ADR 0004)."""
-    return f"https://sansad.in/ls/members/biography/{mpsno}?from=members"
+# Ministers' levels, most senior first.
+SENIORITY = list(MinisterLevel)
 
 
 class SittingDay(BaseModel):
@@ -189,6 +197,77 @@ class Member(BaseModel):
     profile_url: str
     # The Member list that last named the Member, credited to their profile page.
     source: Source
+    # The Person's page, which gathers all their Memberships.
+    person_slug: str
+    # Every Office the Person held during the 18th Lok Sabha.
+    offices: list[Office]
+
+
+class MinistryBrief(BaseModel):
+    slug: str
+    name: str
+
+
+class Office(BaseModel):
+    kind: OfficeKind
+    # A Minister's level, None for any other Office.
+    level: MinisterLevel | None
+    ministries: list[MinistryBrief]
+    first_date: dt.date
+    # None while the Office is still held.
+    last_date: dt.date | None
+    # The page that gives its dates.
+    source: Source
+
+
+class Membership(BaseModel):
+    slug: str
+    lok_sabha: int
+    constituency: Constituency
+    sitting: bool
+
+
+class Person(BaseModel):
+    slug: str
+    name: str
+    # "LS" for a Member of the Lok Sabha; "RS" for a Minister who sits in the Rajya
+    # Sabha, who has no Lok Sabha Membership and so no Record.
+    house: House
+    # Our own copy is served at /people/{slug}/photo; this credits the original.
+    photo: Source | None
+    memberships: list[Membership]
+    offices: list[Office]
+    profile_url: str
+    # Where their name and photo come from.
+    source: Source | None
+
+
+class PersonBrief(BaseModel):
+    slug: str
+    name: str
+
+
+class MinistryHolder(BaseModel):
+    """A Minister who holds a Ministry today, and since when."""
+
+    person: PersonBrief
+    level: MinisterLevel
+    first_date: dt.date
+    source: Source
+
+
+class Ministry(BaseModel):
+    slug: str
+    name: str
+    # Who holds it today, most senior level first.
+    ministers: list[MinistryHolder]
+    # The Council of Ministers list the Ministers were checked against.
+    source: Source | None
+
+
+class Ministries(BaseModel):
+    ministries: list[Ministry]
+    source: Source | None
 
 
 def create_app(engine: Engine, clock: Clock) -> FastAPI:
@@ -337,6 +416,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                     member.c.slug,
                     member.c.sitting,
                     member.c.listed_at,
+                    person.c.id.label("person_id"),
                     person.c.mpsno,
                     person.c.name,
                     person.c.lok_sabhas,
@@ -356,9 +436,10 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 .outerjoin(photo, photo.c.url == person.c.photo_url)
                 .where(member.c.slug == slug, member.c.lok_sabha == LOK_SABHA)
             ).first()
+            offices = _offices(connection, row.person_id) if row else []
         if row is None:
             raise HTTPException(404, "No such Member")
-        profile = profile_url(row.mpsno)
+        profile = profile_url(House.LOK_SABHA, row.mpsno)
         return Member(
             slug=row.slug,
             mpsno=row.mpsno,
@@ -376,19 +457,99 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             ),
             profile_url=profile,
             source=Source(credit=CREDIT, url=profile, fetched_at=row.listed_at.astimezone(IST)),
+            person_slug=_person_slug(row.mpsno, None, row.name),
+            offices=offices,
         )
 
-    @app.get("/people/{mpsno}/photo")
-    def get_photo(mpsno: int) -> Response:
+    @app.get("/people/{slug}")
+    def get_person(slug: str) -> Person:
+        with engine.connect() as connection:
+            row = connection.execute(
+                select(person, photo.c.fetched_at.label("photo_fetched_at"))
+                .outerjoin(photo, photo.c.url == person.c.photo_url)
+                .where(_person_named(slug))
+            ).first()
+            if row is None:
+                raise HTTPException(404, "No such Person")
+            memberships = connection.execute(
+                select(member.c.slug, member.c.lok_sabha, member.c.sitting, constituency.c.name, constituency.c.state)
+                .join(constituency, constituency.c.id == member.c.constituency_id)
+                .where(member.c.mpsno == row.mpsno)
+                .order_by(member.c.lok_sabha.desc(), member.c.sitting.desc(), constituency.c.name)
+            ).all()
+            listed_at = connection.execute(
+                select(func.max(member.c.listed_at)).where(member.c.mpsno == row.mpsno)
+            ).scalar_one()
+            offices = _offices(connection, row.id)
+            council = _source(connection, MINISTERS)
+        house = House.LOK_SABHA if row.mpsno is not None else House.RAJYA_SABHA
+        number = row.mpsno if house is House.LOK_SABHA else row.rs_mpsno
+        profile = profile_url(house, number)
+        if house is House.LOK_SABHA:
+            source = Source(credit=CREDIT, url=profile, fetched_at=listed_at.astimezone(IST)) if listed_at else None
+        else:
+            source = _council(council)
+        return Person(
+            slug=_person_slug(row.mpsno, row.rs_mpsno, row.name),
+            name=row.name,
+            house=house,
+            photo=(
+                Source(
+                    credit=CREDIT if house is House.LOK_SABHA else RAJYA_SABHA_CREDIT,
+                    url=row.photo_url,
+                    fetched_at=row.photo_fetched_at.astimezone(IST),
+                )
+                if row.photo_fetched_at
+                else None
+            ),
+            memberships=[
+                Membership(
+                    slug=m.slug, lok_sabha=m.lok_sabha, constituency=_constituency(m.name, m.state), sitting=m.sitting
+                )
+                for m in memberships
+            ],
+            offices=offices,
+            profile_url=profile,
+            source=source,
+        )
+
+    @app.get("/people/{slug}/photo")
+    def get_photo(slug: str) -> Response:
         with engine.connect() as connection:
             row = connection.execute(
                 select(photo.c.media_type, photo.c.content)
                 .join(person, person.c.photo_url == photo.c.url)
-                .where(person.c.mpsno == mpsno)
+                .where(_person_named(slug))
             ).first()
         if row is None:
             raise HTTPException(404, "No photo")
         return Response(content=row.content, media_type=row.media_type)
+
+    @app.get("/ministries")
+    def get_ministries() -> Ministries:
+        day = today(clock)
+        with engine.connect() as connection:
+            rows = connection.execute(select(ministry).order_by(ministry.c.name)).all()
+            holders = _holders(connection, day)
+            source = _source(connection, MINISTERS)
+        return Ministries(
+            ministries=[
+                Ministry(slug=row.slug, name=row.name, ministers=holders.get(row.id, []), source=_council(source))
+                for row in sorted(rows, key=lambda row: _sort_name(row.name))
+            ],
+            source=_council(source),
+        )
+
+    @app.get("/ministries/{slug}")
+    def get_ministry(slug: str) -> Ministry:
+        day = today(clock)
+        with engine.connect() as connection:
+            row = connection.execute(select(ministry).where(ministry.c.slug == slug)).first()
+            if row is None:
+                raise HTTPException(404, "No such Ministry")
+            holders = _holders(connection, day, row.id)
+            source = _source(connection, MINISTERS)
+        return Ministry(slug=row.slug, name=row.name, ministers=holders.get(row.id, []), source=_council(source))
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -494,6 +655,114 @@ def _source(connection: Connection, record_type: str) -> Source | None:
     """Where a kind of record was last loaded from, and when."""
     row = connection.execute(select(record_source).where(record_source.c.record_type == record_type)).first()
     return Source(credit=CREDIT, url=row.url, fetched_at=row.fetched_at.astimezone(IST)) if row else None
+
+
+_PERSON_KEY = re.compile(r"(rs-)?(\d+)(?:-.*)?")
+
+
+def _person_slug(mpsno: int | None, rs_mpsno: int | None, name: str) -> str:
+    """A Person's address: their Lok Sabha number, or "rs-" and their Rajya Sabha number,
+    then their name, which may change: "4022-d-purandeswari", "rs-2288-nirmala-sitharaman"."""
+    key = str(mpsno) if mpsno is not None else f"rs-{rs_mpsno}"
+    return f"{key}-{slugify(name)}"
+
+
+def _person_named(slug: str) -> ColumnElement[bool]:
+    """Finds a Person by the number their address begins with; the name part can be stale."""
+    match = _PERSON_KEY.fullmatch(slug)
+    if match is None:
+        return person.c.id.is_(None)
+    number = int(match.group(2))
+    return person.c.rs_mpsno == number if match.group(1) else person.c.mpsno == number
+
+
+def _office_source(row: Any) -> Source:
+    """The page an Office's dates come from: a position history on the Member's or
+    Minister's profile, credited to their own House, or one of the Lok Sabha's pages."""
+    credit = RAJYA_SABHA_CREDIT if row.source_url.startswith(f"{SANSAD}/rs/") else CREDIT
+    return Source(credit=credit, url=row.source_url, fetched_at=row.fetched_at.astimezone(IST))
+
+
+def _offices(connection: Connection, person_id: int) -> list[Office]:
+    """A Person's Offices, those still held first, then the latest first."""
+    rows = connection.execute(
+        select(office).where(office.c.person_id == person_id).order_by(office.c.first_date.desc(), office.c.id)
+    ).all()
+    ministries = _office_ministries(connection, [row.id for row in rows])
+    offices = [
+        Office(
+            kind=row.kind,
+            level=row.level,
+            ministries=ministries.get(row.id, []),
+            first_date=row.first_date,
+            last_date=row.last_date,
+            source=_office_source(row),
+        )
+        for row in rows
+    ]
+    return sorted(
+        offices,
+        key=lambda o: (o.last_date is not None, -o.first_date.toordinal(), SENIORITY.index(o.level) if o.level else 0),
+    )
+
+
+def _office_ministries(connection: Connection, office_ids: list[int]) -> dict[int, list[MinistryBrief]]:
+    found: dict[int, list[MinistryBrief]] = {}
+    for row in connection.execute(
+        select(office_ministry.c.office_id, ministry.c.slug, ministry.c.name)
+        .join(ministry, ministry.c.id == office_ministry.c.ministry_id)
+        .where(office_ministry.c.office_id.in_(office_ids))
+        .order_by(office_ministry.c.office_id, ministry.c.name)
+    ):
+        found.setdefault(row.office_id, []).append(MinistryBrief(slug=row.slug, name=row.name))
+    return found
+
+
+def _holders(connection: Connection, day: dt.date, ministry_id: int | None = None) -> dict[int, list[MinistryHolder]]:
+    """Who holds each Ministry on a day, most senior level first, then by name."""
+    query = (
+        select(
+            office_ministry.c.ministry_id,
+            office.c.level,
+            office.c.first_date,
+            office.c.source_url,
+            office.c.fetched_at,
+            person.c.mpsno,
+            person.c.rs_mpsno,
+            person.c.name,
+        )
+        .join(office, office.c.id == office_ministry.c.office_id)
+        .join(person, person.c.id == office.c.person_id)
+        .where(
+            office.c.kind == OfficeKind.MINISTER,
+            office.c.first_date <= day,
+            or_(office.c.last_date.is_(None), office.c.last_date >= day),
+        )
+    )
+    if ministry_id is not None:
+        query = query.where(office_ministry.c.ministry_id == ministry_id)
+    holders: dict[int, list[MinistryHolder]] = {}
+    for row in sorted(connection.execute(query).all(), key=lambda r: (SENIORITY.index(r.level), r.name)):
+        holders.setdefault(row.ministry_id, []).append(
+            MinistryHolder(
+                person=PersonBrief(slug=_person_slug(row.mpsno, row.rs_mpsno, row.name), name=row.name),
+                level=row.level,
+                first_date=row.first_date,
+                source=_office_source(row),
+            )
+        )
+    return holders
+
+
+def _council(source: Source | None) -> Source | None:
+    """The Council of Ministers list's fetch, credited to its page on sansad.in."""
+    return Source(credit=CREDIT, url=COUNCIL_PAGE, fetched_at=source.fetched_at) if source else None
+
+
+def _sort_name(name: str) -> str:
+    """Ministries in order of their subject: "Ministry of Defence" under D, as is the
+    "Department of Space" under S."""
+    return re.sub(r"^(?:ministry|department) of ", "", name.lower())
 
 
 def _list_sources(connection: Connection) -> ListSources | None:

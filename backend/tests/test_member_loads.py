@@ -12,28 +12,16 @@ from sqlalchemy import Engine
 from doge.api import create_app
 from doge.loader import load_members, load_photos
 from doge.sansad import FetchFailed, SavedResponse, ShapeChanged
-from tests.conftest import FETCHED, MEMBERS, VACANT, Site, at, loaded, names, saved
+from tests.conftest import FETCHED, MEMBERS, PHOTO, VACANT, Site, at, entry, loaded, names, only, saved
 
 RAJAHMUNDRY = "/members/4022-rajahmundry-andhra-pradesh"
 DHARMAPURI = "/members/5814-dharmapuri-tamil-nadu"
-PHOTO = "photo-5814-stand-in.json"
-
-
-def entry(members: SavedResponse, mpsno: int) -> dict[str, Any]:
-    entries: list[dict[str, Any]] = members.body["membersDtoList"]
-    return next(e for e in entries if e["mpsno"] == mpsno)
 
 
 def without(members: SavedResponse, mpsno: int) -> SavedResponse:
     """The Member list with one Member gone, as if their seat had fallen vacant."""
     members.body["membersDtoList"].remove(entry(members, mpsno))
     members.body["metaDatasDto"]["totalElements"] -= 1
-    return members
-
-
-def only(members: SavedResponse, *mpsnos: int) -> SavedResponse:
-    members.body["membersDtoList"] = [entry(members, mpsno) for mpsno in mpsnos]
-    members.body["metaDatasDto"]["totalElements"] = len(mpsnos)
     return members
 
 

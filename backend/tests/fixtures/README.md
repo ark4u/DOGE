@@ -8,7 +8,13 @@ Tests and the browser test replay these instead of asking sansad.in. Each file h
 | `members-2026-12-18.json` | `api_ls/member?loksabha=18&size=600&page=1&locale=en&sitting=1` (539 sitting Members) | 18 Dec 2026, 10:17 IST |
 | `vacant-constituencies-2026-12-18.json` | `api_ls/member/vacantConstituency?loksabha=18&locale=en` (Basirhat, Shillong, Srinagar, Tamluk) | 18 Dec 2026, 10:17 IST |
 | `photo-5814-stand-in.json` | the official photo address of Mani A (Dharmapuri) | not captured |
+| `council-of-ministers-2026-12-18.json` | `api_ls/member/getInCouncilOfMinisters` (67 Ministers: 57 Lok Sabha, 10 Rajya Sabha) | 18 Dec 2026, 19:09 IST |
+| `positions-held-2026-12-18.json` | `api_ls/member/positionHeld?mpCode=…` for each of the 539 sitting Members, and `api_rs/member/position-held?mpCode=…&locale=en` for the 10 Rajya Sabha Ministers: one answer per line | 18 Dec 2026, 19:09–19:28 IST |
+| `speaker-2026-12-18.json`, `deputy-speaker-2026-12-18.json`, `leader-of-opposition-2026-12-18.json` | `ls/about/speaker`, `ls/about/deputy-speaker`, `ls/about/leader-of-opposition` | 18 Dec 2026, 19:09 IST |
+| `photo-rs-2288-stand-in.json` | the official photo address of Nirmala Sitharaman (Rajya Sabha) | not captured |
 
 The Member list holds only the fields in `doge.sansad.MEMBER_FIELDS`. sansad.in's answer also carries personal phone numbers, email addresses, home addresses and family details; none of them are in this repository (ADR 0004). When this file was captured the other fields were dropped whole; the loader now keeps their names with null values in the raw archive, so a changed answer can be seen. Tests that need the personal fields add made-up ones (`test_personal_details.py`).
 
-`photo-5814-stand-in.json` is the one response that is not real: its body (`body_base64`) is a plain grey 78×96 JPEG made for the tests, standing in for the official photo, so that no Member's photo is copied into the repository.
+The Office answers were captured by a live run of the members and offices steps and are saved as the loader archived them: the Council of Ministers list keeps only the fields in `COUNCIL_FIELDS`, the position histories those in `POSITION_FIELDS`, and each Office page only its page data (`OFFICE_PAGE_FIELDS`), under `body_text`. Their personal email addresses and phone numbers are null.
+
+`photo-5814-stand-in.json` and `photo-rs-2288-stand-in.json` are the responses that are not real: each body (`body_base64`) is the same plain grey 78×96 JPEG made for the tests, standing in for the official photo, so that no Person's photo is copied into the repository.

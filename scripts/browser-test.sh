@@ -15,8 +15,13 @@ trap 'compose down --volumes --remove-orphans >/dev/null 2>&1' EXIT
 
 compose up --detach --build --wait
 compose run --rm --no-deps --volume "$PWD/backend/tests/fixtures:/fixtures:ro" \
-  api python -m doge.loader calendar members \
+  api python -m doge.loader calendar members offices \
   --replay /fixtures/session-dates-2026-12-18.json \
   --replay /fixtures/members-2026-12-18.json \
-  --replay /fixtures/vacant-constituencies-2026-12-18.json
+  --replay /fixtures/vacant-constituencies-2026-12-18.json \
+  --replay /fixtures/council-of-ministers-2026-12-18.json \
+  --replay /fixtures/positions-held-2026-12-18.json \
+  --replay /fixtures/speaker-2026-12-18.json \
+  --replay /fixtures/deputy-speaker-2026-12-18.json \
+  --replay /fixtures/leader-of-opposition-2026-12-18.json
 (cd frontend && BASE_URL="$SITE_URL" npx playwright test)

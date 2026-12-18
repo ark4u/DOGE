@@ -7,9 +7,11 @@ reading it, and fails loudly with ShapeChanged when an answer is not shaped as
 expected. Its transport is injectable: tests and browser tests replay saved
 responses instead of asking sansad.in.
 
-Member answers also carry personal phone numbers, email addresses, home addresses
-and family details. Before the archive sees a Member answer, the client empties
-every field not in MEMBER_FIELDS, so none of that is ever stored (ADR 0004).
+Answers about people (the Member list, the Council of Ministers, the pages of the
+Speaker and other Offices) also carry personal phone numbers, email addresses, home
+addresses and family details. Before the archive sees such an answer, the client
+empties every field not in that answer's list of kept fields, so none of that is
+ever stored (ADR 0004).
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlencode
@@ -73,14 +77,20 @@ class SavedResponse:
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> SavedResponse:
+        """A JSON body is under "body"; a page, as text, under "body_text"; a photo, as
+        base64, under "body_base64"."""
         url, fetched_at, status = data["url"], datetime.fromisoformat(data["fetched_at"]), data["status"]
         if "body_base64" in data:
             return cls(url, fetched_at, status, content=base64.b64decode(data["body_base64"]))
+        if "body_text" in data:
+            return cls(url, fetched_at, status, content=data["body_text"].encode())
         return cls(url, fetched_at, status, body=data["body"])
 
     @classmethod
-    def from_file(cls, path: Path) -> SavedResponse:
-        return cls.from_json(json.loads(path.read_text()))
+    def from_file(cls, path: Path) -> list[SavedResponse]:
+        """The saved responses in a file: one, or a list of them."""
+        data = json.loads(path.read_text())
+        return [cls.from_json(item) for item in data] if isinstance(data, list) else [cls.from_json(data)]
 
     def raw(self) -> bytes:
         return self.content if self.content is not None else json.dumps(self.body).encode()
@@ -169,6 +179,89 @@ class Photo:
     content: bytes
 
 
+class House(StrEnum):
+    """A House of Parliament, as sansad.in writes it. Each House numbers its members
+    in its own way: the same number names different people in each."""
+
+    LOK_SABHA = "LS"
+    RAJYA_SABHA = "RS"
+
+
+class Rank(StrEnum):
+    """The ranks the Council of Ministers list gives. It does not tell a Minister of State
+    (Independent Charge) from a Minister of State; their position history does."""
+
+    PRIME_MINISTER = "Prime Minister"
+    CABINET_MINISTER = "Cabinet Minister"
+    MINISTER_OF_STATE = "Minister of State"
+
+
+# Titles sansad.in writes before names. A search may leave them out or add them.
+TITLES = frozenset(
+    {"shri", "sri", "smt", "shrimati", "dr", "prof", "adv", "ms", "mr", "mrs", "km", "kumari", "thiru", "com"}
+)
+
+
+@dataclass(frozen=True)
+class CouncilMinister:
+    """A Minister in sansad.in's list of the Council of Ministers, numbered as their own
+    House numbers them."""
+
+    house: House
+    number: int
+    name: str
+    rank: Rank
+    photo_url: str | None
+
+
+@dataclass(frozen=True)
+class Position:
+    """One line of a Person's position history, as the free text sansad.in gives:
+    a period such as "09-Jun-2024 - " and a position such as "Union Cabinet
+    Minister of Textiles"."""
+
+    period: str
+    position: str
+
+
+@dataclass(frozen=True)
+class OfficeHolder:
+    """A holder of an Office on one of the Lok Sabha's own pages, with their Lok Sabha
+    number. While the Office is vacant, the page lists one holder with no number and
+    a remark that says so."""
+
+    number: int | None
+    name: str | None
+    period: str
+    remarks: str | None
+
+
+@dataclass(frozen=True)
+class OfficeHolders:
+    present: list[OfficeHolder]
+    former: list[OfficeHolder]
+
+
+class OfficePage(StrEnum):
+    """The Lok Sabha's pages for the Offices it elects or recognises, by their address."""
+
+    SPEAKER = "speaker"
+    DEPUTY_SPEAKER = "deputy-speaker"
+    LEADER_OF_THE_OPPOSITION = "leader-of-opposition"
+
+    @property
+    def url(self) -> str:
+        return f"{SANSAD}/ls/about/{self.value}"
+
+
+def profile_url(house: House, number: int) -> str:
+    """A member's official sansad.in profile, with their position history and their
+    contact details (ADR 0004)."""
+    if house is House.LOK_SABHA:
+        return f"{SANSAD}/ls/members/biography/{number}?from=members"
+    return f"{SANSAD}/rs/members/biography/{number}"
+
+
 # The fields of a Member answer whose values DOGE keeps. Every other field, including
 # any field sansad.in adds later, keeps its name but has its value replaced by null
 # before the answer reaches the archive (ADR 0004): what changed stays visible, the
@@ -200,6 +293,20 @@ MEMBER_FIELDS = frozenset(
         "imageUrl",
         "updatedAt",
     }
+)
+
+# The fields of the Council of Ministers list that DOGE keeps; its phone numbers and
+# email addresses are not among them.
+COUNCIL_FIELDS = frozenset({"mpsno", "fullName", "house", "lastLoksabha", "position", "photoUrl"})
+
+# The fields of a position history: the Lok Sabha calls the position "positionHeld",
+# the Rajya Sabha "position".
+POSITION_FIELDS = frozenset({"period", "positionHeld", "position", "createdAt", "updatedAt"})
+
+# The fields of an Office page's data that DOGE keeps: who held the Office and when,
+# but not the holders' email addresses, phone numbers or photos, nor the page's labels.
+OFFICE_PAGE_FIELDS = frozenset(
+    {"props", "pageProps", "page", "buildId", "present", "former", "mpsno", "name", "officerType", "period", "remarks"}
 )
 
 
@@ -236,6 +343,29 @@ class SourceClient:
         fetched = self._get_json("/api_ls/member/vacantConstituency", params)
         return Fetched(fetched.url, fetched.fetched_at, _parse_vacant_constituencies(fetched.url, fetched.value))
 
+    def council_of_ministers(self) -> Fetched[list[CouncilMinister]]:
+        """The Ministers in the Council of Ministers today, from both Houses."""
+        fetched = self._get_json("/api_ls/member/getInCouncilOfMinisters", keep=COUNCIL_FIELDS)
+        return Fetched(fetched.url, fetched.fetched_at, _parse_council(fetched.url, fetched.value))
+
+    def positions_held(self, house: House, number: int) -> Fetched[list[Position]]:
+        """A Person's position history, as their House publishes it on their profile."""
+        params: dict[str, str | int]
+        if house is House.LOK_SABHA:
+            path, params, field = "/api_ls/member/positionHeld", {"mpCode": number}, "positionHeld"
+        else:
+            path, params, field = "/api_rs/member/position-held", {"mpCode": number, "locale": "en"}, "position"
+        fetched = self._get_json(path, params, keep=POSITION_FIELDS)
+        return Fetched(fetched.url, fetched.fetched_at, _parse_positions(fetched.url, fetched.value, field))
+
+    def office_holders(self, page: OfficePage) -> Fetched[OfficeHolders]:
+        """The present and former holders of an Office, from the data of its Lok Sabha page."""
+        fetched = self._fetch(page.url, partial(_cut_down_page, keep=OFFICE_PAGE_FIELDS))
+        data = _page_data(fetched.value)
+        if data is None:
+            raise ShapeChanged(page.url, "the page carries no page data")
+        return Fetched(page.url, fetched.fetched_at, _parse_office_holders(page.url, data))
+
     def photo(self, url: str) -> Fetched[Photo]:
         """An official Member photo, at the address the Member list gives for it."""
         if not url.startswith(SANSAD + "/"):
@@ -249,21 +379,22 @@ class SourceClient:
     def _get_json(
         self, path: str, params: Mapping[str, str | int] | None = None, keep: frozenset[str] | None = None
     ) -> Fetched[Any]:
+        """With `keep`, only those fields keep their values, and an answer that is not
+        JSON is archived with no body."""
         url = SANSAD + path + (f"?{urlencode(params)}" if params else "")
-        fetched = self._fetch(url, keep)
+        fetched = self._fetch(url, partial(_cut_down, keep=keep) if keep is not None else None)
         try:
             return Fetched(url, fetched.fetched_at, json.loads(fetched.value))
         except ValueError as e:
             raise ShapeChanged(url, "the answer is not JSON") from e
 
-    def _fetch(self, url: str, keep: frozenset[str] | None = None) -> Fetched[bytes]:
-        """Asks for one URL and archives the answer. With `keep`, only those fields keep
-        their values, and an answer that is not JSON is archived with no body."""
+    def _fetch(self, url: str, cut: Callable[[bytes], bytes] | None = None) -> Fetched[bytes]:
+        """Asks for one URL and archives the answer, cut down by `cut` if given."""
         self._pace()
         fetched_at = self.clock.now()
         response = self.transport.get(url)
-        if keep is not None:
-            response = Response(response.url, response.status, _cut_down(response.body, keep))
+        if cut is not None:
+            response = Response(response.url, response.status, cut(response.body))
         self.archive.save(response, fetched_at)
         if response.status != 200:
             raise FetchFailed(url, f"HTTP {response.status}")
@@ -281,6 +412,30 @@ def _cut_down(body: bytes, keep: frozenset[str]) -> bytes:
     except ValueError:
         return b""
     return json.dumps(_withhold(data, keep), ensure_ascii=False).encode()
+
+
+# The data a Next.js page is rendered from, as the page itself carries it.
+_PAGE_DATA = re.compile(rb'<script id="__NEXT_DATA__" type="application/json"[^>]*>(.*?)</script>', re.S)
+
+
+def _page_data(body: bytes) -> Any:
+    """The JSON data a sansad.in page is rendered from, or None if it carries none."""
+    match = _PAGE_DATA.search(body)
+    try:
+        return json.loads(match.group(1)) if match else None
+    except ValueError:
+        return None
+
+
+def _cut_down_page(body: bytes, keep: frozenset[str]) -> bytes:
+    """A page cut down to its page data, with only the `keep` fields' values: still a
+    page, so a saved copy reads like the original. A page with no page data is
+    archived with no body."""
+    data = _page_data(body)
+    if data is None:
+        return b""
+    text = json.dumps(_withhold(data, keep), ensure_ascii=False).replace("</", "<\\/")
+    return f'<script id="__NEXT_DATA__" type="application/json">{text}</script>'.encode()
 
 
 def _withhold(value: Any, keep: frozenset[str]) -> Any:
@@ -403,6 +558,77 @@ def _parse_vacant_constituencies(url: str, data: Any) -> list[VacantConstituency
             case _:
                 raise ShapeChanged(url, f"a vacant Constituency has no constituency or state: {_brief(entry)}")
     return vacant
+
+
+def _parse_council(url: str, data: Any) -> list[CouncilMinister]:
+    if not isinstance(data, list) or not data:
+        raise ShapeChanged(url, "expected a list of Ministers")
+    ministers: dict[tuple[House, int], CouncilMinister] = {}
+    for entry in data:
+        match entry:
+            case {"mpsno": int(number), "fullName": str(name), "house": str(house), "position": str(rank)}:
+                pass
+            case _:
+                raise ShapeChanged(url, f"a Minister entry lacks a field the loader reads: {_brief(entry)}")
+        name, rank = _without_title(_tidy(name)), _tidy(rank)
+        if house not in tuple(House):
+            raise ShapeChanged(url, f"Minister {number} sits in an unknown House: {house!r}")
+        if rank not in tuple(Rank):
+            raise ShapeChanged(url, f"Minister {number} has an unknown rank: {rank!r}")
+        if not name:
+            raise ShapeChanged(url, f"Minister {number} has no name")
+        photo_url = entry.get("photoUrl")
+        if photo_url is not None and not isinstance(photo_url, str):
+            raise ShapeChanged(url, f"Minister {number}'s photoUrl is not text")
+        minister = CouncilMinister(House(house), number, name, Rank(rank), (photo_url or "").strip() or None)
+        if ministers.setdefault((minister.house, number), minister) != minister:
+            raise ShapeChanged(url, f"Minister {house} {number} is listed twice")
+    return list(ministers.values())
+
+
+def _parse_positions(url: str, data: Any, field: str) -> list[Position]:
+    if not isinstance(data, list):
+        raise ShapeChanged(url, "expected a list of positions held")
+    positions = []
+    for entry in data:
+        if not isinstance(entry, dict) or "period" not in entry or field not in entry:
+            raise ShapeChanged(url, f"a position lacks a period or {field}: {_brief(entry)}")
+        period, position = entry["period"], entry[field]
+        if not isinstance(period, str | None) or not isinstance(position, str | None):
+            raise ShapeChanged(url, f"a position's period or {field} is not text: {_brief(entry)}")
+        positions.append(Position(period or "", position or ""))
+    return positions
+
+
+def _parse_office_holders(url: str, data: Any) -> OfficeHolders:
+    match data:
+        case {"props": {"pageProps": {"present": list(present), "former": list(former)}}}:
+            return OfficeHolders(
+                [_parse_office_holder(url, entry) for entry in present],
+                [_parse_office_holder(url, entry) for entry in former],
+            )
+        case _:
+            raise ShapeChanged(url, "the page data lists no present and former holders")
+
+
+def _parse_office_holder(url: str, entry: Any) -> OfficeHolder:
+    match entry:
+        case {"mpsno": int() | None as number, "name": str() | None as name, "period": str() | None as period}:
+            pass
+        case _:
+            raise ShapeChanged(url, f"a holder lacks a field the loader reads: {_brief(entry)}")
+    remarks = entry.get("remarks")
+    if not isinstance(remarks, str | None):
+        raise ShapeChanged(url, f"holder {number}'s remarks are not text")
+    return OfficeHolder(number, _tidy(name) if name else None, period or "", _tidy(remarks) if remarks else None)
+
+
+def _without_title(name: str) -> str:
+    """ "Smt. Nirmala Sitharaman" → "Nirmala Sitharaman", as the Member list writes names."""
+    words = name.split()
+    while len(words) > 1 and words[0].rstrip(".").lower() in TITLES:
+        words.pop(0)
+    return " ".join(words)
 
 
 def _tidy(text: str) -> str:

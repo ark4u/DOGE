@@ -13,12 +13,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
+from doge.sansad import TITLES
 from doge.slugs import ascii_fold
-
-# Titles sansad.in writes before names. A query may leave them out or add them.
-TITLES = frozenset(
-    {"shri", "sri", "smt", "shrimati", "dr", "prof", "adv", "ms", "mr", "mrs", "km", "kumari", "thiru", "com"}
-)
 
 # How alike two words must be to count as a near spelling (difflib's ratio).
 NEAR = 0.8

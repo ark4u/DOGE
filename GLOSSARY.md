@@ -40,10 +40,10 @@ A dated position a Person holds: Minister, Speaker, Deputy Speaker or Leader of 
 _Avoid_: role, post
 
 **Minister**:
-A Person holding a ministerial Office (Cabinet Minister, Minister of State (Independent Charge) or Minister of State) for one or more Ministries; may sit in either House.
+A Person holding a ministerial Office (Prime Minister, Cabinet Minister, Minister of State (Independent Charge) or Minister of State) for one or more Ministries; may sit in either House. One Person can hold two levels at once, such as Minister of State (Independent Charge) of one Ministry and Minister of State in another.
 
 **Ministry**:
-A ministry of the Union government that a Minister answers for; every Question is put to one Ministry.
+A ministry of the Union government that a Minister answers for, or a department that answers to no ministry, such as the Department of Space; every Question is put to one Ministry.
 _Avoid_: portfolio
 
 ### Time
@@ -96,3 +96,6 @@ _Avoid_: presence
 
 **House average**:
 The average of a figure across the Members it applies to, each measured over their own time in the House.
+
+**Not applicable**:
+How a figure is shown for the Sittings on which a Member held an Office it does not apply to (a Minister asks no Questions): "not applicable while <Office>", never zero. Those Sittings are left out of the figure and of the House average.

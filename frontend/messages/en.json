@@ -7,6 +7,7 @@
   },
   "nav": {
     "sessions": "Sessions",
+    "ministries": "Ministries",
     "findYourMp": "Find your MP"
   },
   "session": {
@@ -83,13 +84,15 @@
     "lokSabhas": "Lok Sabhas",
     "contact": "Contact",
     "profile": "sansad.in profile ↗",
-    "notSitting": "Not in the latest official list of sitting Members."
+    "notSitting": "Not in the latest official list of sitting Members.",
+    "person": "All of their Memberships and Offices"
   },
   "source": {
     "link": "Source: {credit} ↗",
     "fetchedAt": "Calendar as fetched on {time}",
     "membersFetchedAt": "Member list as fetched on {time}",
-    "vacanciesFetchedAt": "Vacant Constituencies as fetched on {time}"
+    "vacanciesFetchedAt": "Vacant Constituencies as fetched on {time}",
+    "councilFetchedAt": "Council of Ministers as fetched on {time}"
   },
   "footer": {
     "credit": "Data from the Lok Sabha Secretariat (sansad.in), credited and linked on every item. Non-commercial: no ads, trackers or cookies.",
@@ -110,5 +113,39 @@
     "title": "Not found",
     "text": "There is no page at this address.",
     "home": "Go to Today"
+  },
+  "office": {
+    "title": "Offices",
+    "kinds": {
+      "speaker": "Speaker",
+      "deputy_speaker": "Deputy Speaker",
+      "leader_of_the_opposition": "Leader of the Opposition"
+    },
+    "levels": {
+      "prime_minister": "Prime Minister",
+      "cabinet_minister": "Cabinet Minister",
+      "minister_of_state_independent_charge": "Minister of State (Independent Charge)",
+      "minister_of_state": "Minister of State"
+    },
+    "since": "Since {date}"
+  },
+  "record": {
+    "notApplicable": "Not applicable while {office}"
+  },
+  "person": {
+    "rajyaSabha": "Minister in the Rajya Sabha",
+    "noRecord": "Not a Member of the Lok Sabha, so there is no Record of them here.",
+    "memberships": "In the Lok Sabha",
+    "lokSabha": "{lokSabha} Lok Sabha"
+  },
+  "ministries": {
+    "title": "Ministries",
+    "intro": "The ministries of the Union government, and the departments that answer to no ministry, each with the Ministers who answer for it today.",
+    "nobody": "No Minister answers for it today, by the Council of Ministers list.",
+    "notLoaded": "The Council of Ministers has not been loaded yet."
+  },
+  "ministry": {
+    "back": "← All Ministries",
+    "ministers": "Ministers today"
   }
 }

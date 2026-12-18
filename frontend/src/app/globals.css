@@ -412,3 +412,21 @@ main {
 .entry dd {
   margin: 0;
 }
+
+/* "All of their Memberships and Offices", under a Member's entry. */
+.more {
+  margin: 18px 0 0;
+  font-size: 15px;
+}
+
+/* Offices, and the Ministers of a Ministry: the title on a line of its own, then the
+   Ministries or level, then the dates and source. */
+.offices .lead,
+.list a.lead,
+.offices .ministries {
+  display: block;
+}
+
+.offices .lead {
+  font-weight: 600;
+}

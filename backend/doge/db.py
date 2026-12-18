@@ -7,6 +7,7 @@ from sqlalchemy import (
     ARRAY,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     Date,
     DateTime,
@@ -50,6 +51,11 @@ record_source = Table(
 SITTING_DAYS = "sitting_day"
 MEMBERS = "member"
 VACANT_CONSTITUENCIES = "vacant_constituency"
+# The Council of Ministers, and the page of each Office the House elects or recognises.
+MINISTERS = "minister"
+SPEAKER = "speaker"
+DEPUTY_SPEAKER = "deputy_speaker"
+LEADER_OF_THE_OPPOSITION = "leader_of_the_opposition"
 
 # A date on which the Lok Sabha is scheduled to sit, according to its official calendar.
 # Its Sitting period is the one in sitting_period whose dates include it.
@@ -83,16 +89,22 @@ party = Table(
     Column("short_name", Text, nullable=False),
 )
 
-# A human being who takes part in the Lok Sabha, numbered as sansad.in numbers them
-# (mpsno), the same in every Lok Sabha. Nothing personal is kept (ADR 0004).
+# A human being who takes part in the Lok Sabha: a Member, or a Minister who sits in
+# the Rajya Sabha. sansad.in numbers each House's members apart: `mpsno` is the Lok
+# Sabha's number, the same in every Lok Sabha, and `rs_mpsno` the Rajya Sabha's.
+# Nothing personal is kept (ADR 0004).
 person = Table(
     "person",
     metadata,
-    Column("mpsno", Integer, primary_key=True),
+    Column("id", Integer, Identity(), primary_key=True),
+    Column("mpsno", Integer, unique=True),
+    Column("rs_mpsno", Integer, unique=True),
     Column("name", Text, nullable=False),
-    Column("lok_sabhas", ARRAY(SmallInteger), nullable=False),
+    # The Lok Sabhas they have served in; None for a Person the Member list does not name.
+    Column("lok_sabhas", ARRAY(SmallInteger)),
     # Where sansad.in publishes the official photo; our own copy is in `photo`.
     Column("photo_url", Text),
+    CheckConstraint("mpsno IS NOT NULL OR rs_mpsno IS NOT NULL", name="person_numbered"),
 )
 
 constituency = Table(
@@ -127,6 +139,45 @@ party_snapshot = Table(
     Column("member_id", Integer, ForeignKey("member.id"), primary_key=True),
     Column("date", Date, primary_key=True),
     Column("party_id", Integer, ForeignKey("party.id"), nullable=False),
+)
+
+# A ministry of the Union government that a Minister answers for, or a department
+# that answers to no ministry, such as the Department of Space.
+ministry = Table(
+    "ministry",
+    metadata,
+    Column("id", Integer, Identity(), primary_key=True),
+    Column("slug", Text, nullable=False, unique=True),
+    Column("name", Text, nullable=False),
+)
+
+# A dated position a Person holds (doge.offices.OfficeKind), from its first day to
+# its last, or still held while `last_date` is None. A Minister's Office has a level
+# and the Ministries in `office_ministry`. `source_url` is the sansad.in page that
+# gives its dates, and `fetched_at` when it was read.
+office = Table(
+    "office",
+    metadata,
+    Column("id", Integer, Identity(), primary_key=True),
+    Column("person_id", Integer, ForeignKey("person.id"), nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("level", Text),
+    Column("first_date", Date, nullable=False),
+    Column("last_date", Date),
+    Column("source_url", Text, nullable=False),
+    Column("fetched_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint(
+        "kind IN ('minister', 'speaker', 'deputy_speaker', 'leader_of_the_opposition')", name="office_kind"
+    ),
+    CheckConstraint("(kind = 'minister') = (level IS NOT NULL)", name="office_level"),
+    CheckConstraint("last_date IS NULL OR last_date >= first_date", name="office_dates"),
+)
+
+office_ministry = Table(
+    "office_ministry",
+    metadata,
+    Column("office_id", Integer, ForeignKey("office.id", ondelete="CASCADE"), primary_key=True),
+    Column("ministry_id", Integer, ForeignKey("ministry.id"), primary_key=True),
 )
 
 # Our own copies of official Member photos, by the address they came from (ADR 0004).
