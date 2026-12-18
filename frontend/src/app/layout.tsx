@@ -8,7 +8,7 @@ import "./globals.css";
 const m = getMessages();
 
 export const metadata: Metadata = {
-  title: m.site.name,
+  title: { default: m.site.name, template: `%s · ${m.site.name}` },
   description: m.site.description,
 };
 
@@ -26,6 +26,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           <span className="tagline">{m.site.tagline}</span>
           <nav>
             <Link href="/sessions">{m.nav.sessions}</Link>
+            <Link className="find" href="/members">
+              {m.nav.findYourMp}
+            </Link>
           </nav>
         </header>
         <main>{children}</main>

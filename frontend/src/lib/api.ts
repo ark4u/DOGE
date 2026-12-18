@@ -33,12 +33,44 @@ export type Sitting = {
   source: Source | null;
 };
 
+export type Party = { name: string; short_name: string };
+export type Constituency = { name: string; state: string; state_slug: string };
+export type MemberBrief = { slug: string; name: string; party: Party };
+// A Constituency with its sitting Member, or none while it is vacant.
+export type ConstituencyWithMember = Constituency & { member: MemberBrief | null };
+// Who holds each Constituency comes from the Member list; the vacant ones it cannot name, from the vacancy list.
+export type ListSources = { members: Source; vacant_constituencies: Source | null };
+export type Search = {
+  query: string;
+  near_spellings: boolean;
+  results: ConstituencyWithMember[];
+  sources: ListSources | null;
+};
+export type StateBrief = { name: string; slug: string; constituencies: number; vacant: number };
+export type States = { states: StateBrief[]; sources: ListSources | null };
+export type State = { name: string; slug: string; constituencies: ConstituencyWithMember[]; sources: ListSources | null };
+export type Member = {
+  slug: string;
+  mpsno: number;
+  name: string;
+  sitting: boolean;
+  constituency: Constituency;
+  party: Party & { as_of: string; recorded_since: string };
+  lok_sabhas: number[];
+  photo: Source | null;
+  profile_url: string;
+  source: Source;
+};
+
+export function apiUrl(): string {
+  return process.env.API_URL ?? "http://localhost:8000";
+}
+
 /** The API's answer for a path, or null when it has no such record (404) or the path is malformed (422). */
 async function find<T>(path: string): Promise<T | null> {
   // Render at request time: the answer depends on today's date and the latest load.
   await connection();
-  const apiUrl = process.env.API_URL ?? "http://localhost:8000";
-  const response = await fetch(`${apiUrl}${path}`);
+  const response = await fetch(`${apiUrl()}${path}`);
   if (response.status === 404 || response.status === 422) {
     return null;
   }
@@ -70,4 +102,20 @@ export function findSession(session: string): Promise<Session | null> {
 
 export function findSitting(date: string): Promise<Sitting | null> {
   return find<Sitting>(`/sittings/${encodeURIComponent(date)}`);
+}
+
+export function search(query: string): Promise<Search> {
+  return get<Search>(`/search?${new URLSearchParams({ q: query })}`);
+}
+
+export function getStates(): Promise<States> {
+  return get<States>("/states");
+}
+
+export function findState(slug: string): Promise<State | null> {
+  return find<State>(`/states/${encodeURIComponent(slug)}`);
+}
+
+export function findMember(id: string): Promise<Member | null> {
+  return find<Member>(`/members/${encodeURIComponent(id)}`);
 }

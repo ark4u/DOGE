@@ -6,7 +6,8 @@
     "description": "A neutral, sourced record of what the Lok Sabha and its Members do."
   },
   "nav": {
-    "sessions": "Sessions"
+    "sessions": "Sessions",
+    "findYourMp": "Find your MP"
   },
   "session": {
     "name": "Session {session}"
@@ -44,15 +45,63 @@
     "back": "← Session {session}",
     "period": "Sitting period {number}, {range}"
   },
+  "find": {
+    "title": "Find your MP",
+    "label": "Name of an MP, or of a Constituency",
+    "button": "Search",
+    "found": {
+      "one": "1 match for “{query}”",
+      "other": "{count} matches for “{query}”"
+    },
+    "none": "No sitting MP or Constituency matches “{query}”.",
+    "near": "Nothing matches “{query}” as written. These are close:",
+    "browse": "Or browse by state",
+    "notLoaded": "The official list of Members has not been loaded yet, so there is nothing to search."
+  },
+  "constituency": {
+    "count": {
+      "one": "1 Constituency",
+      "other": "{count} Constituencies"
+    },
+    "withVacant": "{constituencies}, {vacant} vacant",
+    "mpFor": "MP for {constituency}, {state}",
+    "formerMpFor": "Former MP for {constituency}, {state}",
+    "vacant": "Vacant: no sitting MP",
+    "withParty": "{who} · {party}"
+  },
+  "state": {
+    "allStates": "← All states"
+  },
+  "member": {
+    "title": "{name}, MP for {constituency}",
+    "photoAlt": "Official photo of {name}",
+    "noPhoto": "No photo yet",
+    "photoCredit": "Official photo © {credit}",
+    "party": "Party",
+    "partyName": "{name} ({short_name})",
+    "partyAsOf": "as of {date}. Recorded daily since {since}.",
+    "lokSabhas": "Lok Sabhas",
+    "contact": "Contact",
+    "profile": "sansad.in profile ↗",
+    "notSitting": "Not in the latest official list of sitting Members."
+  },
   "source": {
     "link": "Source: {credit} ↗",
-    "fetchedAt": "Calendar as fetched on {time}"
+    "fetchedAt": "Calendar as fetched on {time}",
+    "membersFetchedAt": "Member list as fetched on {time}",
+    "vacanciesFetchedAt": "Vacant Constituencies as fetched on {time}"
   },
   "footer": {
     "credit": "Data from the Lok Sabha Secretariat (sansad.in), credited and linked on every item. Non-commercial: no ads, trackers or cookies.",
     "reportError": "Report an error",
     "issueTitle": "Error on {url}",
     "issueBody": "Page: {url}\n\nWhat is wrong, and where did you see the correct fact?\n\n"
+  },
+  "ordinal": {
+    "one": "{n}st",
+    "two": "{n}nd",
+    "few": "{n}rd",
+    "other": "{n}th"
   },
   "time": {
     "ist": "{time} IST"

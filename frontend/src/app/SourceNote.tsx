@@ -3,12 +3,13 @@ import type { Source } from "@/lib/api";
 import { formatIstTime } from "@/lib/dates";
 import { format, getMessages } from "@/lib/messages";
 
-export function SourceNote({ source }: { source: Source }) {
+/** `fetchedAt` names what was fetched, with a {time}; the calendar unless given. */
+export function SourceNote({ source, fetchedAt }: { source: Source; fetchedAt?: string }) {
   const m = getMessages();
   return (
     <p className="source">
       <a href={source.url}>{format(m.source.link, { credit: source.credit })}</a>
-      <span>{format(m.source.fetchedAt, { time: formatIstTime(source.fetched_at) })}</span>
+      <span>{format(fetchedAt ?? m.source.fetchedAt, { time: formatIstTime(source.fetched_at) })}</span>
     </p>
   );
 }

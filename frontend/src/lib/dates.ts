@@ -54,6 +54,11 @@ export function formatRange(firstDate: string, lastDate: string): string {
   return shortDate.formatRange(calendarDate(firstDate), calendarDate(lastDate));
 }
 
+/** "2026-12-18" → "18 Dec 2026" */
+export function formatShortDate(isoDate: string): string {
+  return shortDate.format(calendarDate(isoDate));
+}
+
 /** "2026-12-18T09:00:00+05:30" → "18 Dec 2026, 09:00 IST" */
 export function formatIstTime(isoTime: string): string {
   return format(m.time.ist, { time: istTime.format(new Date(isoTime)) });
