@@ -49,19 +49,25 @@ _Avoid_: portfolio
 ### Time
 
 **Session**:
-The stretch from a House's first Sitting after it is summoned until it adjourns sine die; usually three a year (Budget, Monsoon, Winter).
+The period from a House's first Sitting after it is summoned until it is prorogued; usually three a year (Budget, Monsoon, Winter). It can have more than one Sitting period.
+
+**Sitting period**:
+One continuous stretch of a Session's Sittings, ending when the House adjourns sine die or breaks for a Recess.
+
+**Recess**:
+The gap between two Sitting periods of the same Session.
 
 **Sitting**:
 One day on which a House meets.
 _Avoid_: session (for a single day)
 
-**Session underway**:
-A Session has had its first Sitting and has not yet adjourned sine die, including days with no Sitting.
-_Avoid_: active session, live session
+**Sitting day**:
+A date on which a House is scheduled to sit, according to its official calendar.
+_Avoid_: sitting in progress, live
 
-**Sitting in progress**:
-The House is meeting right now.
-_Avoid_: live session
+**Session underway**:
+Today falls inside one of a Session's Sitting periods.
+_Avoid_: active session, live session
 
 ### Records
 
@@ -82,10 +88,11 @@ A Bill introduced by a Member who is not a Minister.
 A question put to a Ministry by one or more Members, together with the answering Minister's reply. Every Member named on a joint Question asked it. A starred Question is answered orally in the House; an unstarred Question is answered in writing.
 
 **Debate participation**:
-A Member speaking on an item of business during a Sitting.
+A Member taking part in one item of business during a Sitting, such as a Bill debate, a Zero Hour matter or a Rule 377 matter; counted once per item.
 
 **Attendance**:
-Whether a Member is recorded as present at a Sitting.
+Whether a Member signed the attendance register (on paper or by app) for a Sitting, or was not required to sign. It does not record presence in the chamber.
+_Avoid_: presence
 
 **House average**:
 The average of a figure across the Members it applies to, each measured over their own time in the House.
