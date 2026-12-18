@@ -36,21 +36,20 @@ from doge.sansad import AttendanceCode
 
 @dataclass(frozen=True)
 class HeldOffice:
-    """An Office a Person held, from its first day to its last, or still held while
+    """An Office a Person held, from its first day to its last, or with no last day while
     `last_date` is None.
 
-    `end_not_published` marks an Office that is over although no last day is published
-    for it (Dharmendra Pradhan's Education Office: his history leaves it open, the
-    Council of Ministers list no longer names him). No end date is guessed, so it covers
-    every day from its first, as one still held does: a figure that must not count such
-    an Office past its real end should rely on something else, as Attendance relies on
-    the register's own codes."""
+    An Office whose end is not published (the office table's `end_not_published`:
+    Dharmendra Pradhan's Education Office, open in his history though the Council of
+    Ministers list no longer names him) has no last day either. No end date is guessed, so
+    it covers every day from its first, as one still held does: a figure that must not
+    count such an Office past its real end should rely on something else, as Attendance
+    relies on the register's own codes."""
 
     kind: OfficeKind
     level: MinisterLevel | None
     first_date: date
     last_date: date | None
-    end_not_published: bool = False
 
     def covers(self, day: date) -> bool:
         return self.first_date <= day and (self.last_date is None or day <= self.last_date)
@@ -60,14 +59,7 @@ def held_offices(connection: Connection) -> dict[int, list[HeldOffice]]:
     """The Offices loaded for each Member of the Lok Sabha, by their Lok Sabha number,
     earliest first. A Member who holds none is not in it."""
     rows = connection.execute(
-        select(
-            person.c.mpsno,
-            office.c.kind,
-            office.c.level,
-            office.c.first_date,
-            office.c.last_date,
-            office.c.end_not_published,
-        )
+        select(person.c.mpsno, office.c.kind, office.c.level, office.c.first_date, office.c.last_date)
         .select_from(office)
         .join(person, person.c.id == office.c.person_id)
         .where(person.c.mpsno.is_not(None))
@@ -76,9 +68,7 @@ def held_offices(connection: Connection) -> dict[int, list[HeldOffice]]:
     held: dict[int, list[HeldOffice]] = {}
     for row in rows:
         level = MinisterLevel(row.level) if row.level else None
-        held.setdefault(row.mpsno, []).append(
-            HeldOffice(OfficeKind(row.kind), level, row.first_date, row.last_date, row.end_not_published)
-        )
+        held.setdefault(row.mpsno, []).append(HeldOffice(OfficeKind(row.kind), level, row.first_date, row.last_date))
     return held
 
 

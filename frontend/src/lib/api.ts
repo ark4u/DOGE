@@ -34,6 +34,15 @@ export type Session = {
 export const attendanceCodes = ["S", "S*", "S#", "NS", "NS@", "NR"] as const;
 export type AttendanceCode = (typeof attendanceCodes)[number];
 export type SittingAttendanceEntry = { slug: string; name: string; constituency: string; code: AttendanceCode };
+// How many Members signed the register (S, S*, S#, NS@), did not sign (NS) and were not
+// required to sign (NR), counted by the read API, then every entry in legend order.
+export type SittingAttendance = {
+  signed: number;
+  not_signed: number;
+  not_required: number;
+  entries: SittingAttendanceEntry[];
+  source: Source;
+};
 export type Sitting = {
   date: string;
   session: number;
@@ -41,7 +50,7 @@ export type Sitting = {
   source: Source | null;
   debates_source: Source | null;
   // Every Member in the day's attendance list; null until it is loaded and published.
-  attendance: { entries: SittingAttendanceEntry[]; source: Source } | null;
+  attendance: SittingAttendance | null;
 };
 
 export type Party = { name: string; short_name: string };

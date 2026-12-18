@@ -20,6 +20,8 @@ export async function generateMetadata(props: PageProps<"/constituencies/[consti
 }
 
 type Row = { first: string | null; member?: ConstituencyMember; vacancy?: Vacancy };
+// Sorts after every date: an MP not yet in any attendance list.
+const NOT_YET_SAT = "9999-12-31";
 
 export default async function ConstituencyPage(props: PageProps<"/constituencies/[constituency]">) {
   const found = await findConstituency((await props.params).constituency);
@@ -30,7 +32,7 @@ export default async function ConstituencyPage(props: PageProps<"/constituencies
   const rows: Row[] = [
     ...found.members.map((member) => ({ first: member.time_in_house?.first_sitting ?? null, member })),
     ...found.vacancies.map((vacancy) => ({ first: vacancy.first_sitting, vacancy })),
-  ].sort((a, b) => (a.first ?? "9999").localeCompare(b.first ?? "9999"));
+  ].sort((a, b) => (a.first ?? NOT_YET_SAT).localeCompare(b.first ?? NOT_YET_SAT));
 
   return (
     <>

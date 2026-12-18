@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
@@ -12,7 +13,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel
-from sqlalchemy import ColumnElement, Connection, Engine, Subquery, and_, func, or_, select
+from sqlalchemy import ColumnElement, Connection, Engine, Select, Subquery, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from doge import LOK_SABHA
@@ -121,6 +122,11 @@ class SittingAttendanceEntry(BaseModel):
 
 
 class SittingAttendance(BaseModel):
+    # How many Members the day's list counts as signing the register (S, S*, S# and
+    # NS@), as not signing (NS) and as not required to sign (NR).
+    signed: int
+    not_signed: int
+    not_required: int
     # Every Member in the day's attendance list, in the order of the register's legend
     # (S, S*, S#, NS, NS@, NR) and then by name.
     entries: list[SittingAttendanceEntry]
@@ -1001,35 +1007,40 @@ def _list_sources(connection: Connection) -> ListSources | None:
     )
 
 
+def _in_this_house[Q: Select[*tuple[Any, ...]]](query: Q) -> Q:
+    """`query` of the attendance table, kept to the entries of the 18th Lok Sabha's Members."""
+    return query.join(member, member.c.id == attendance.c.member_id).where(member.c.lok_sabha == LOK_SABHA)
+
+
 @dataclass(frozen=True)
-class _Figure:
-    """A Member's Attendance, counted from their codes, and their time in the House."""
+class _Counted:
+    """A Member's Attendance, counted from their codes, and the time in the House it is
+    counted over."""
 
     attendance: Attendance
     time: TimeInHouse
 
 
-def _attendance_figures(connection: Connection) -> dict[int, _Figure]:
+def _attendance_figures(connection: Connection) -> dict[int, _Counted]:
     """Every Member's Attendance in the 18th Lok Sabha, by Member id: one count of each
     code over their own time in the House, which runs from their first to their last
     Sitting in the attendance lists."""
     rows = connection.execute(
-        select(
-            attendance.c.member_id,
-            attendance.c.code,
-            func.count().label("sittings"),
-            func.min(attendance.c.date).label("first_sitting"),
-            func.max(attendance.c.date).label("last_sitting"),
-        )
-        .join(member, member.c.id == attendance.c.member_id)
-        .where(member.c.lok_sabha == LOK_SABHA)
-        .group_by(attendance.c.member_id, attendance.c.code)
+        _in_this_house(
+            select(
+                attendance.c.member_id,
+                attendance.c.code,
+                func.count().label("sittings"),
+                func.min(attendance.c.date).label("first_sitting"),
+                func.max(attendance.c.date).label("last_sitting"),
+            )
+        ).group_by(attendance.c.member_id, attendance.c.code)
     ).all()
     by_member: dict[int, list[Any]] = {}
     for row in rows:
         by_member.setdefault(row.member_id, []).append(row)
     return {
-        member_id: _Figure(
+        member_id: _Counted(
             attendance=count_attendance({AttendanceCode(row.code): row.sittings for row in codes}),
             time=TimeInHouse(
                 first_sitting=min(row.first_sitting for row in codes),
@@ -1040,7 +1051,7 @@ def _attendance_figures(connection: Connection) -> dict[int, _Figure]:
     }
 
 
-def _house_average(figures: Collection[_Figure]) -> HouseAverage | None:
+def _house_average(figures: Collection[_Counted]) -> HouseAverage | None:
     """The House average over the Members the figure applies to: those with any Sitting
     on which the register counts them as signing or not."""
     shares = [f.attendance.share for f in figures]
@@ -1081,25 +1092,13 @@ def _matching(offices: list[Office], held: HeldOffice) -> Office | None:
 
 def _published_sittings(connection: Connection) -> list[dt.date]:
     """The Sittings whose attendance lists are loaded, in date order."""
-    return list(
-        connection.execute(
-            select(attendance.c.date)
-            .distinct()
-            .join(member, member.c.id == attendance.c.member_id)
-            .where(member.c.lok_sabha == LOK_SABHA)
-            .order_by(attendance.c.date)
-        ).scalars()
-    )
+    return list(connection.execute(_in_this_house(select(attendance.c.date).distinct()).order_by(attendance.c.date)).scalars())
 
 
 def _attendance_source(connection: Connection) -> tuple[dt.date | None, Source | None]:
     """The latest Sitting whose attendance list is loaded ("data up to"), and sansad.in's
     attendance page as the lists were fetched, as of the earliest fetch."""
-    data_up_to = connection.execute(
-        select(func.max(attendance.c.date))
-        .join(member, member.c.id == attendance.c.member_id)
-        .where(member.c.lok_sabha == LOK_SABHA)
-    ).scalar_one()
+    data_up_to = connection.execute(_in_this_house(select(func.max(attendance.c.date)))).scalar_one()
     fetched_at = connection.execute(
         select(func.min(record_source.c.fetched_at)).where(record_source.c.record_type.startswith(ATTENDANCE_SOURCES))
     ).scalar_one()
@@ -1112,16 +1111,21 @@ def _sitting_attendance(connection: Connection, day: dt.date) -> SittingAttendan
     """A Sitting's attendance list, with each Member's page, if it is loaded and published."""
     source = _source(connection, attendance_source(day))
     rows = connection.execute(
-        select(attendance.c.code, member.c.slug, person.c.name, constituency.c.name.label("constituency"))
-        .join(member, member.c.id == attendance.c.member_id)
+        _in_this_house(
+            select(attendance.c.code, member.c.slug, person.c.name, constituency.c.name.label("constituency"))
+        )
         .join(person, person.c.mpsno == member.c.mpsno)
         .join(constituency, constituency.c.id == member.c.constituency_id)
-        .where(attendance.c.date == day, member.c.lok_sabha == LOK_SABHA)
+        .where(attendance.c.date == day)
     ).all()
     if source is None or not rows:
         return None
+    counted = count_attendance(Counter(AttendanceCode(row.code) for row in rows))
     order = list(AttendanceCode)
     return SittingAttendance(
+        signed=counted.signed,
+        not_signed=counted.sittings - counted.signed,
+        not_required=counted.not_required,
         entries=[
             SittingAttendanceEntry(slug=row.slug, name=row.name, constituency=row.constituency, code=row.code)
             for row in sorted(rows, key=lambda row: (order.index(AttendanceCode(row.code)), row.name))

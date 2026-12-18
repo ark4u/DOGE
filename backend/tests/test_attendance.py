@@ -162,9 +162,12 @@ def test_a_by_election_with_no_sitting_between_leaves_no_vacancy(site: Site) -> 
 def test_a_sitting_lists_its_attendance(site: Site) -> None:
     sitting = site.get("/sittings/2024-11-28", FETCHED)
 
-    entries = sitting["attendance"]["entries"]
+    day = sitting["attendance"]
+    entries = day["entries"]
     codes = [e["code"] for e in entries]
-    assert (len(entries), codes.count("S"), codes.count("NS"), codes.count("NR")) == (542, 409, 73, 60)
+    # Counted by the register's codes: all 409 who signed did so as S that day.
+    assert (len(entries), day["signed"], day["not_signed"], day["not_required"]) == (542, 409, 73, 60)
+    assert (codes.count("S"), codes.count("NS"), codes.count("NR")) == (409, 73, 60)
     # In the order of the register's legend, then by name.
     assert codes == sorted(codes, key=["S", "S*", "S#", "NS", "NS@", "NR"].index)
     assert {"slug": "4268-lucknow-uttar-pradesh", "name": "Rajnath Singh", "constituency": "Lucknow", "code": "NR"} in (

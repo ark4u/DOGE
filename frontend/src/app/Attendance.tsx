@@ -17,11 +17,21 @@ export function Attendance({ attendance, time }: { attendance: MemberAttendance;
   const unexplained = attendance.not_required.filter((n) => n.office === null);
   const notRequired = attendance.not_required.reduce((total, n) => total + n.sittings, 0);
   const average = attendance.house_average;
+  const applies = attendance.sittings > 0;
+  // Under a figure that applies, the Sittings it leaves out, and why.
+  const leftOut = applies
+    ? [
+        ...explained.map((n) =>
+          format(m.attendance.notRequiredWhile, { sittings: sittings(n.sittings), office: officeTitle(n.office) }),
+        ),
+        ...unexplained.map((n) => format(m.attendance.notRequired, { sittings: sittings(n.sittings) })),
+      ]
+    : [];
 
   return (
     <section className="figure">
       <h2 className="section-title">{m.attendance.title}</h2>
-      {attendance.sittings > 0 ? (
+      {applies ? (
         <p className="headline">
           {format(m.attendance.signed, { signed: attendance.signed, sittings: sittings(attendance.sittings) })}
           <span className="note">
@@ -46,18 +56,11 @@ export function Attendance({ attendance, time }: { attendance: MemberAttendance;
           {format(m.attendance.houseAverage, { share: percent.format(average.share), members: average.members })}
         </p>
       )}
-      {attendance.sittings > 0 &&
-        explained.map((n, i) => (
-          <p key={i} className="note">
-            {format(m.attendance.notRequiredWhile, { sittings: sittings(n.sittings), office: officeTitle(n.office) })}
-          </p>
-        ))}
-      {attendance.sittings > 0 &&
-        unexplained.map((n, i) => (
-          <p key={i} className="note">
-            {format(m.attendance.notRequired, { sittings: sittings(n.sittings) })}
-          </p>
-        ))}
+      {leftOut.map((text, i) => (
+        <p key={i} className="note">
+          {text}
+        </p>
+      ))}
       <p className="note">
         {format(m.attendance.timeInHouse, { range: formatRange(time.first_sitting, time.last_sitting) })}
       </p>

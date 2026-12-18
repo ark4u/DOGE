@@ -15,7 +15,7 @@ import logging
 import os
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from itertools import pairwise
@@ -28,8 +28,6 @@ from doge import CONSTITUENCIES, FIRST_SITTING, LOK_SABHA
 from doge.archive import RawArchive
 from doge.clock import IST, clock_from_env
 from doge.db import (
-    attendance,
-    attendance_source,
     DEPUTY_SPEAKER,
     LEADER_OF_THE_OPPOSITION,
     MEMBERS,
@@ -37,6 +35,8 @@ from doge.db import (
     SITTING_DAYS,
     SPEAKER,
     VACANT_CONSTITUENCIES,
+    attendance,
+    attendance_source,
     constituency,
     debate_dates_source,
     make_engine,
@@ -277,14 +277,14 @@ def load_members(engine: Engine, client: SourceClient) -> int:
     for m in members.value:
         if not m.sitting:
             log.info("%s (LS %d) is listed as %s for %s, %s", m.name, m.mpsno, m.status, m.constituency, m.state)
-    seats = {(m.state, m.constituency) for m in members.value}
+    listed = {(m.state, m.constituency) for m in members.value}
     held = Counter((m.state, m.constituency) for m in members.value if m.sitting)
     shared = sorted(f"{name}, {state}" for (state, name), count in held.items() if count > 1)
     if shared:
         raise ShapeChanged(members.url, f"more than one sitting Member for {'; '.join(shared)}")
     slugs = {
         (state, name): slugify(f"{name} {state}")
-        for state, name in sorted(seats | {(c.state, c.constituency) for c in vacant.value})
+        for state, name in sorted(listed | {(c.state, c.constituency) for c in vacant.value})
     }
     today = members.fetched_at.astimezone(IST).date()
 
@@ -312,7 +312,7 @@ def load_members(engine: Engine, client: SourceClient) -> int:
         # More would mean two answers write one Constituency or state differently.
         known = connection.execute(select(func.count()).select_from(constituency)).scalar_one()
         if known > CONSTITUENCIES:
-            new = sorted(f"{name}, {state}" for (state, name) in slugs if (state, name) not in seats)
+            new = sorted(f"{name}, {state}" for (state, name) in slugs if (state, name) not in listed)
             raise ShapeChanged(
                 vacant.url,
                 f"the lists name {known} Constituencies, more than the {CONSTITUENCIES} there are; "
@@ -702,49 +702,49 @@ def _check_times(
             )  # fmt: skip
         if first == first_sitting and last == latest and sitting_member:
             continue
-        history = [(p.period, p.position) for p in client.positions_held(House.LOK_SABHA, mpsno).value]
+        history = client.positions_held(House.LOK_SABHA, mpsno).value
         _check_joined(who, history, first, published)
         if last < latest or not sitting_member:
             _check_left(who, history, last, published)
 
 
-def _check_joined(who: str, history: list[tuple[str, str]], first: date, published: list[date]) -> None:
-    joined = [(period, position, period_start(period)) for period, position in history if _JOINED.search(position)]
+def _check_joined(who: str, history: Sequence[Position], first: date, published: list[date]) -> None:
+    joined = [(p, period_start(p.period)) for p in history if _JOINED.search(p.position)]
     if not joined:
         log.warning("%s first sat on %s, and their position history gives no election to the House", who, first)
         return
-    for _, _, start in joined:
+    for _, start in joined:
         # They joined on the start date at the earliest, and first sat at the first
         # Sitting that followed it.
         if start and start[0] <= first and not any(start[1] < day < first for day in published):
             return
-    period, position, _ = joined[0]
+    said, _ = joined[0]
     log.warning(
         "%s first sat on %s by the attendance lists, but their position history says %r, %r",
-        who, first, position.strip(), period.strip(),
+        who, first, said.position.strip(), said.period.strip(),
     )  # fmt: skip
 
 
-def _check_left(who: str, history: list[tuple[str, str]], last: date, published: list[date]) -> None:
+def _check_left(who: str, history: Sequence[Position], last: date, published: list[date]) -> None:
     left = [
-        (period, position, start)
-        for period, position in history
-        if _LEFT.search(position)
-        and not _LEFT_SOMETHING_ELSE.search(position)
-        and (start := period_start(period)) is not None
+        (p, start)
+        for p in history
+        if _LEFT.search(p.position)
+        and not _LEFT_SOMETHING_ELSE.search(p.position)
+        and (start := period_start(p.period)) is not None
         and start[1] >= published[0]
     ]
     if not left:
         log.warning("%s last sat on %s, and their position history gives no date they left the House", who, last)
         return
-    for _, _, (earliest, latest) in left:
+    for _, (earliest, latest) in left:
         # They sat until the day they left at the latest, and at every Sitting before it.
         if last <= latest and not any(last < day < earliest for day in published):
             return
-    period, position, _ = left[0]
+    said, _ = left[0]
     log.warning(
         "%s last sat on %s by the attendance lists, but their position history says %r, %r",
-        who, last, position.strip(), period.strip(),
+        who, last, said.position.strip(), said.period.strip(),
     )  # fmt: skip
 
 
