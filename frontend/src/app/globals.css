@@ -435,3 +435,31 @@ main {
 .offices .lead {
   font-weight: 600;
 }
+
+/* A Bill's facts: its status, category, Ministry and who is in charge of it. */
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 14px 0 0;
+  font-size: 15px;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+}
+
+/* A Bill's stages: the stage, then its date; a stage not reached is greyed. */
+.stages .lead {
+  display: block;
+  font-weight: 600;
+}
+
+.stages .undated .lead {
+  color: var(--muted);
+  font-weight: 400;
+}

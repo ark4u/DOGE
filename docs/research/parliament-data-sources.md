@@ -204,6 +204,12 @@ Scope: facts about what data the Lok Sabha (LS) and Rajya Sabha (RS) publish, in
   - Year filter runs 1993–2026. PRS adds bill summaries and analysis.
   - No download or API was visible in the part of the page I read.
   - Site licence: CC BY 4.0, as seen on PRS pages [R45][R58].
+- **What the loader found (live run of the bills step, 18 Dec 2026):**
+  - `loksabha=18` gives only the Bills introduced in the Lok Sabha: 294 records for 279 Bills (202 Private Member's, 77 Government). Records for one Bill differ only in `status`.
+  - The Rajya Sabha's Bills that the 18th Lok Sabha took up need `house=Rajya Sabha` with `passedInLsDateFrom=24/06/2024`, and again with `passedInRsDateFrom=24/06/2024`. Each gave 11 records for the same 6 Bills. The date filters take `dd/mm/yyyy`.
+  - `billIntroducedBy` is null on every Government Bill. On a Private Member's Bill it is the Member's name with the title last (`"Shashi Tharoor Dr."`), and it can differ from the Member list's name (`"Kanimozhi Karunanidhi Smt."`; the list has Kanimozhi Rajathi Karunanidhi).
+  - No field names the Minister in charge. The back cover (last page) of the text as introduced prints it, e.g. "(Shri Amit Shah, Minister of Home Affairs and Cooperation)". 6 of the 83 Government texts are scans with no text to read (LS Bills 15, 34, 35, 37 and 38 of 2025, and 75 of 2024).
+  - The file links contain literal spaces. `ministryName` keeps old names on older Bills (ENVIRONMENT AND FORESTS, LABOUR, SHIPPING, WATER RESOURCES). `referredToCommitteeDate` and `reportPresentedDate` were null on every record.
 
 ## 7. Attendance
 

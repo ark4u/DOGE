@@ -7,7 +7,7 @@ import datetime as dt
 import re
 from collections.abc import Collection, Sequence
 from itertools import pairwise
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel
@@ -17,10 +17,14 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from doge import LOK_SABHA
 from doge.clock import IST, Clock, today
 from doge.db import (
+    BILLS,
     MEMBERS,
     MINISTERS,
     SITTING_DAYS,
     VACANT_CONSTITUENCIES,
+    bill,
+    bill_document,
+    bill_text,
     constituency,
     debate_dates_source,
     member,
@@ -37,7 +41,7 @@ from doge.db import (
     sitting_period,
 )
 from doge.offices import MinisterLevel, OfficeKind
-from doge.sansad import SANSAD, House, profile_url
+from doge.sansad import SANSAD, BillDocument, BillKind, BillStatus, House, profile_url
 from doge.search import Searchable, search
 from doge.slugs import slugify
 
@@ -51,6 +55,13 @@ COUNCIL_PAGE = "https://sansad.in/ls/members/in-council-of-ministers"
 # sansad.in's own page for each Session's debates, where citizens can read the debates of
 # each day the House sat: the answer the loader reads lists only their dates.
 DEBATES_PAGE = "https://sansad.in/ls/debates/uncorrected"
+
+# sansad.in's own pages for each House's Bills, where citizens can check what the Bills
+# list says: the list the loader reads is the JSON behind them.
+BILLS_PAGES = {
+    House.LOK_SABHA: "https://sansad.in/ls/legislation/bills",
+    House.RAJYA_SABHA: "https://sansad.in/rs/legislation/bills",
+}
 
 # Ministers' levels, most senior first.
 SENIORITY = list(MinisterLevel)
@@ -113,6 +124,9 @@ class Sitting(BaseModel):
     # show the House sat that day.
     source: Source | None
     debates_source: Source | None
+    # The Bills that reached a stage that day, in either House.
+    bills: list[BillMoved]
+    bills_source: Source | None
 
 
 class Recess(BaseModel):
@@ -134,6 +148,9 @@ class Session(BaseModel):
     # The calendar, and the Session's debate dates.
     source: Source | None
     debates_source: Source | None
+    # The Bills the Lok Sabha passed during the Session, in the order it passed them.
+    bills_passed: list[BillBrief]
+    bills_source: Source | None
 
 
 class Party(BaseModel):
@@ -217,6 +234,9 @@ class Member(BaseModel):
     person_slug: str
     # Every Office the Person held during the 18th Lok Sabha.
     offices: list[Office]
+    # The Private Member's Bills they introduced, newest first.
+    private_members_bills: list[BillBrief]
+    bills_source: Source | None
 
 
 class MinistryBrief(BaseModel):
@@ -256,6 +276,10 @@ class Person(BaseModel):
     profile_url: str
     # Where their name and photo come from.
     source: Source | None
+    # The Bills in their charge, newest first: Government Bills as Minister, Private
+    # Member's Bills as a Member.
+    bills_in_charge: list[BillBrief]
+    bills_source: Source | None
 
 
 class PersonBrief(BaseModel):
@@ -281,9 +305,94 @@ class Ministry(BaseModel):
     source: Source | None
 
 
+class MinistryPage(Ministry):
+    # Its Government Bills, newest first.
+    bills: list[BillBrief]
+    bills_source: Source | None
+
+
 class Ministries(BaseModel):
     ministries: list[Ministry]
     source: Source | None
+
+
+class BillBrief(BaseModel):
+    slug: str
+    # The House it was introduced in, which numbers it as it writes numbers: "158", "LIV".
+    house: House
+    number: str
+    year: int
+    title: str
+    kind: BillKind
+    # In the Bills list's words; None when its entries give more than one status and the
+    # Bill's dates do not settle which.
+    status: BillStatus | None
+    introduced_date: dt.date
+
+
+class BillStage(BaseModel):
+    stage: Literal["introduced", "passed", "assented"]
+    # The House that introduced or passed it; None for the President's assent.
+    house: House | None
+    # None until the Bill reaches the stage, and for a stage it is past but the source
+    # gives no date for.
+    date: dt.date | None
+
+
+class InCharge(BaseModel):
+    """Who is in charge of a Bill: the Minister for a Government Bill, the Member who
+    introduced a Private Member's Bill."""
+
+    # As the source gives it: the line on the back cover of a Government Bill's text
+    # ("Shri Amit Shah, Minister of Home Affairs and Cooperation"), or the Member's name
+    # in the Bills list ("Shashi Tharoor Dr.").
+    as_given: str
+    # The Person it names; None when the name matches no one loaded, or more than one.
+    person: PersonBrief | None
+    # Their Member page, for the Member in charge of a Private Member's Bill.
+    member_slug: str | None
+    # The Bill's text, for a Minister; the Bills list, for a Member.
+    source: Source
+
+
+class Act(BaseModel):
+    number: str
+    year: int | None
+
+
+class Document(BaseModel):
+    kind: BillDocument
+    url: str
+
+
+class Bill(BillBrief):
+    category: str | None
+    # The Ministry it belongs to, when the Bills list's name for it matches one loaded;
+    # `ministry_as_given` is that name as the list writes it ("HOME AFFAIRS").
+    ministry: MinistryBrief | None
+    ministry_as_given: str | None
+    in_charge: InCharge | None
+    # Its stages in both Houses: introduced and passed in its own House, passed in the
+    # other, then assent, each with its own date.
+    stages: list[BillStage]
+    act: Act | None
+    # Links to the official texts on sansad.in; DOGE does not keep copies (ADR 0004).
+    documents: list[Document]
+    # The Bills list, credited to the House it was introduced in.
+    source: Source
+
+
+class Bills(BaseModel):
+    # Newest first.
+    bills: list[BillBrief]
+    source: Source | None
+
+
+class BillMoved(BaseModel):
+    """A Bill that reached one or more stages on a day."""
+
+    bill: BillBrief
+    stages: list[BillStage]
 
 
 def create_app(engine: Engine, clock: Clock) -> FastAPI:
@@ -340,14 +449,22 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             periods = _sitting_periods(connection, number)
             source = _source(connection, SITTING_DAYS)
             debates_source = _debates_source(connection, [number])
-        dates = sorted({*sittings, *(d.date for d in days)})
-        if not dates:
-            raise HTTPException(404, f"Session {number} is not in the {LOK_SABHA}th Lok Sabha's calendar")
+            dates = sorted({*sittings, *(d.date for d in days)})
+            if not dates:
+                raise HTTPException(404, f"Session {number} is not in the {LOK_SABHA}th Lok Sabha's calendar")
+            first_date = periods[0].first_date if periods else dates[0]
+            last_date = periods[-1].last_date if periods else dates[-1]
+            bills_passed = _bill_briefs(
+                connection,
+                bill.c.passed_lok_sabha_date.between(first_date, last_date),
+                order=(bill.c.passed_lok_sabha_date, bill.c.id),
+            )
+            bills_source = _bills_source(connection)
         scheduled = [d.date for d in days if d.held is None]
         return Session(
             session=number,
-            first_date=periods[0].first_date if periods else dates[0],
-            last_date=periods[-1].last_date if periods else dates[-1],
+            first_date=first_date,
+            last_date=last_date,
             sitting_periods=[
                 SittingPeriodDays(
                     number=p.number,
@@ -370,6 +487,8 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             not_held=[d.date for d in days if d.held is False],
             source=source,
             debates_source=debates_source,
+            bills_passed=bills_passed,
+            bills_source=bills_source,
         )
 
     @app.get("/sittings/{date}")
@@ -383,12 +502,29 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             period = next((p for p in _sitting_periods(connection, row.session) if _within(date, p)), None)
             source = _source(connection, SITTING_DAYS)
             debates_source = _debates_source(connection, [row.session])
+            moved = connection.execute(
+                select(bill)
+                .where(
+                    or_(
+                        bill.c.introduced_date == date,
+                        bill.c.passed_lok_sabha_date == date,
+                        bill.c.passed_rajya_sabha_date == date,
+                        bill.c.assented_date == date,
+                    )
+                )
+                .order_by(bill.c.house, bill.c.year, bill.c.id)
+            ).all()
+            bills_source = _bills_source(connection)
         return Sitting(
             date=date,
             session=row.session,
             sitting_period=_period(period) if period else None,
             source=source,
             debates_source=debates_source,
+            bills=[
+                BillMoved(bill=_bill_brief(b), stages=[s for s in _stages(b) if s.date == date]) for b in moved
+            ],
+            bills_source=bills_source,
         )
 
     @app.get("/search")
@@ -461,9 +597,13 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 .outerjoin(photo, photo.c.url == person.c.photo_url)
                 .where(member.c.slug == slug, member.c.lok_sabha == LOK_SABHA)
             ).first()
-            offices = _offices(connection, row.person_id) if row else []
-        if row is None:
-            raise HTTPException(404, "No such Member")
+            if row is None:
+                raise HTTPException(404, "No such Member")
+            offices = _offices(connection, row.person_id)
+            private_members_bills = _bill_briefs(
+                connection, bill.c.in_charge_person_id == row.person_id, bill.c.kind == BillKind.PRIVATE_MEMBER
+            )
+            bills_source = _bills_source(connection)
         profile = profile_url(House.LOK_SABHA, row.mpsno)
         return Member(
             slug=row.slug,
@@ -484,6 +624,8 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             source=Source(credit=CREDIT, url=profile, fetched_at=row.listed_at.astimezone(IST)),
             person_slug=_person_slug(row.mpsno, None, row.name),
             offices=offices,
+            private_members_bills=private_members_bills,
+            bills_source=bills_source,
         )
 
     @app.get("/people/{slug}")
@@ -507,6 +649,8 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             ).scalar_one()
             offices = _offices(connection, row.id)
             council = _source(connection, MINISTERS)
+            bills_in_charge = _bill_briefs(connection, bill.c.in_charge_person_id == row.id)
+            bills_source = _bills_source(connection)
         house = House.LOK_SABHA if row.mpsno is not None else House.RAJYA_SABHA
         number = row.mpsno if house is House.LOK_SABHA else row.rs_mpsno
         profile = profile_url(house, number)
@@ -536,6 +680,8 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             offices=offices,
             profile_url=profile,
             source=source,
+            bills_in_charge=bills_in_charge,
+            bills_source=bills_source,
         )
 
     @app.get("/people/{slug}/photo")
@@ -566,7 +712,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
         )
 
     @app.get("/ministries/{slug}")
-    def get_ministry(slug: str) -> Ministry:
+    def get_ministry(slug: str) -> MinistryPage:
         day = today(clock)
         with engine.connect() as connection:
             row = connection.execute(select(ministry).where(ministry.c.slug == slug)).first()
@@ -574,7 +720,48 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 raise HTTPException(404, "No such Ministry")
             holders = _holders(connection, day, row.id)
             source = _source(connection, MINISTERS)
-        return Ministry(slug=row.slug, name=row.name, ministers=holders.get(row.id, []), source=_council(source))
+            bills = _bill_briefs(connection, bill.c.ministry_id == row.id, bill.c.kind == BillKind.GOVERNMENT)
+            bills_source = _bills_source(connection)
+        return MinistryPage(
+            slug=row.slug,
+            name=row.name,
+            ministers=holders.get(row.id, []),
+            source=_council(source),
+            bills=bills,
+            bills_source=bills_source,
+        )
+
+    @app.get("/bills")
+    def get_bills() -> Bills:
+        with engine.connect() as connection:
+            return Bills(bills=_bill_briefs(connection), source=_bills_source(connection))
+
+    @app.get("/bills/{slug}")
+    def get_bill(slug: str) -> Bill:
+        with engine.connect() as connection:
+            row = connection.execute(select(bill).where(bill.c.slug == slug)).first()
+            if row is None:
+                raise HTTPException(404, "No such Bill")
+            documents = connection.execute(
+                select(bill_document.c.kind, bill_document.c.url).where(bill_document.c.bill_id == row.id)
+            ).all()
+            in_charge = _in_charge(connection, row, documents)
+            matched = connection.execute(select(ministry).where(ministry.c.id == row.ministry_id)).first()
+        house = House(row.house)
+        return Bill(
+            **_bill_brief(row).model_dump(),
+            category=row.category,
+            ministry=MinistryBrief(slug=matched.slug, name=matched.name) if matched else None,
+            ministry_as_given=row.ministry,
+            in_charge=in_charge,
+            stages=_stages(row),
+            act=Act(number=row.act_number, year=row.act_year) if row.act_number else None,
+            documents=[
+                Document(kind=d.kind, url=d.url)
+                for d in sorted(documents, key=lambda d: list(BillDocument).index(BillDocument(d.kind)))
+            ],
+            source=Source(credit=_credit(house), url=BILLS_PAGES[house], fetched_at=row.fetched_at.astimezone(IST)),
+        )
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -813,3 +1000,91 @@ def _list_sources(connection: Connection) -> ListSources | None:
         members=Source(credit=CREDIT, url=MEMBERS_PAGE, fetched_at=members.fetched_at),
         vacant_constituencies=_source(connection, VACANT_CONSTITUENCIES),
     )
+
+
+def _credit(house: House) -> str:
+    return CREDIT if house is House.LOK_SABHA else RAJYA_SABHA_CREDIT
+
+
+def _bill_brief(row: Any) -> BillBrief:
+    return BillBrief(
+        slug=row.slug,
+        house=row.house,
+        number=row.number,
+        year=row.year,
+        title=row.title,
+        kind=row.kind,
+        status=row.status,
+        introduced_date=row.introduced_date,
+    )
+
+
+def _bill_briefs(
+    connection: Connection, *where: ColumnElement[bool], order: Sequence[Any] = (bill.c.introduced_date.desc(), bill.c.id)
+) -> list[BillBrief]:
+    """The Bills that meet every condition, newest first unless `order` says otherwise."""
+    return [_bill_brief(row) for row in connection.execute(select(bill).where(*where).order_by(*order))]
+
+
+def _stages(row: Any) -> list[BillStage]:
+    """A Bill's stages in both Houses: introduced and passed in its own House, passed in
+    the other, then assent."""
+    own = House(row.house)
+    other = House.RAJYA_SABHA if own is House.LOK_SABHA else House.LOK_SABHA
+    passed = {House.LOK_SABHA: row.passed_lok_sabha_date, House.RAJYA_SABHA: row.passed_rajya_sabha_date}
+    return [
+        BillStage(stage="introduced", house=own, date=row.introduced_date),
+        BillStage(stage="passed", house=own, date=passed[own]),
+        BillStage(stage="passed", house=other, date=passed[other]),
+        BillStage(stage="assented", house=None, date=row.assented_date),
+    ]
+
+
+def _in_charge(connection: Connection, row: Any, documents: Sequence[Any]) -> InCharge | None:
+    """Who is in charge of a Bill, with the Person their name matched and where it comes
+    from: the back cover of a Government Bill's text, or the Bills list."""
+    if row.in_charge is None:
+        return None
+    house = House(row.house)
+    person_row = (
+        connection.execute(select(person).where(person.c.id == row.in_charge_person_id)).first()
+        if row.in_charge_person_id is not None
+        else None
+    )
+    member_slug = None
+    if row.kind == BillKind.PRIVATE_MEMBER and person_row is not None:
+        member_slug = connection.execute(
+            select(member.c.slug)
+            .where(member.c.mpsno == person_row.mpsno, member.c.lok_sabha == LOK_SABHA)
+            .order_by(member.c.sitting.desc(), member.c.listed_at.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+    text = next((d.url for d in documents if d.kind == BillDocument.AS_INTRODUCED), None)
+    read_at = (
+        connection.execute(select(bill_text.c.fetched_at).where(bill_text.c.url == text)).scalar_one_or_none()
+        if row.kind == BillKind.GOVERNMENT and text
+        else None
+    )
+    source = (
+        Source(credit=_credit(house), url=text, fetched_at=read_at.astimezone(IST))
+        if text and read_at
+        else Source(credit=_credit(house), url=BILLS_PAGES[house], fetched_at=row.fetched_at.astimezone(IST))
+    )
+    return InCharge(
+        as_given=row.in_charge,
+        person=(
+            PersonBrief(
+                slug=_person_slug(person_row.mpsno, person_row.rs_mpsno, person_row.name), name=person_row.name
+            )
+            if person_row
+            else None
+        ),
+        member_slug=member_slug,
+        source=source,
+    )
+
+
+def _bills_source(connection: Connection) -> Source | None:
+    """The Bills list's fetch, credited to the Lok Sabha's page for its Bills."""
+    source = _source(connection, BILLS)
+    return Source(credit=CREDIT, url=BILLS_PAGES[House.LOK_SABHA], fetched_at=source.fetched_at) if source else None

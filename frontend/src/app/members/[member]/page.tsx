@@ -1,13 +1,15 @@
 // A Member's page. This is its register entry (the design chosen on #4, prototype
 // variant D): the credited official photo, the name and Constituency, then Party "as of",
 // Lok Sabhas and the official profile, then the Offices they hold or held this term and
-// a link to their Person page. Later tickets add the Record.
+// a link to their Person page, and the Private Member's Bills they introduced. Later
+// tickets add the rest of the Record.
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { findMember } from "@/lib/api";
 import { formatShortDate } from "@/lib/dates";
 import { format, getMessages, list, ordinal } from "@/lib/messages";
+import { BillList } from "../../BillList";
 import { Formatted } from "../../Formatted";
 import { Offices } from "../../Offices";
 import { Photo } from "../../Photo";
@@ -63,10 +65,19 @@ export default async function MemberPage(props: PageProps<"/members/[member]">) 
         </div>
       </div>
       {member.offices.length > 0 && <Offices offices={member.offices} />}
+      {member.private_members_bills.length > 0 && (
+        <>
+          <h2 className="section-title">{m.member.privateMembersBills}</h2>
+          <BillList bills={member.private_members_bills} />
+        </>
+      )}
       <p className="more">
         <Link href={`/people/${member.person_slug}`}>{m.member.person}</Link>
       </p>
       <SourceNote source={member.source} fetchedAt={m.source.membersFetchedAt} />
+      {member.private_members_bills.length > 0 && member.bills_source && (
+        <SourceNote source={member.bills_source} fetchedAt={m.source.billsFetchedAt} />
+      )}
     </>
   );
 }
