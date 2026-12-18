@@ -5,24 +5,29 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from collections import Counter
 from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel
-from sqlalchemy import ColumnElement, Connection, Engine, Subquery, and_, func, or_, select
+from sqlalchemy import ColumnElement, Connection, Engine, Select, Subquery, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from doge import LOK_SABHA
 from doge.bills import Stage, text_as_introduced
 from doge.clock import IST, Clock, today
 from doge.db import (
+    ATTENDANCE_SOURCES,
     BILLS,
     MEMBERS,
     MINISTERS,
     SITTING_DAYS,
     VACANT_CONSTITUENCIES,
+    attendance,
+    attendance_source,
     bill,
     bill_document,
     bill_text,
@@ -42,7 +47,8 @@ from doge.db import (
     sitting_period,
 )
 from doge.offices import MinisterLevel, OfficeKind
-from doge.sansad import SANSAD, BillDocument, BillKind, BillStatus, House, profile_url
+from doge.record import Attendance, HeldOffice, count_attendance, held_offices, house_average, not_required_while
+from doge.sansad import SANSAD, AttendanceCode, BillDocument, BillKind, BillStatus, House, profile_url
 from doge.search import Searchable, search
 from doge.slugs import slugify
 
@@ -56,6 +62,9 @@ COUNCIL_PAGE = "https://sansad.in/ls/members/in-council-of-ministers"
 # sansad.in's own page for each Session's debates, where citizens can read the debates of
 # each day the House sat: the answer the loader reads lists only their dates.
 DEBATES_PAGE = "https://sansad.in/ls/debates/uncorrected"
+# sansad.in's own page for Members' attendance, where citizens can look up any Sitting or
+# Member: a Member's figure is counted from many days' lists, so it links here.
+ATTENDANCE_PAGE = "https://sansad.in/ls/members/attendance"
 
 # sansad.in's own pages for each House's Bills, where citizens can check what the Bills
 # list says: the list the loader reads is the JSON behind them.
@@ -117,6 +126,26 @@ class SittingPeriodDays(SittingPeriod):
     scheduled: list[dt.date]
 
 
+class SittingAttendanceEntry(BaseModel):
+    slug: str
+    name: str
+    constituency: str
+    code: AttendanceCode
+
+
+class SittingAttendance(BaseModel):
+    # How many Members the day's list counts as signing the register (S, S*, S# and
+    # NS@), as not signing (NS) and as not required to sign (NR).
+    signed: int
+    not_signed: int
+    not_required: int
+    # Every Member in the day's attendance list, in the order of the register's legend
+    # (S, S*, S#, NS, NS@, NR) and then by name.
+    entries: list[SittingAttendanceEntry]
+    # The day's attendance list.
+    source: Source
+
+
 class Sitting(BaseModel):
     date: dt.date
     session: int
@@ -130,6 +159,8 @@ class Sitting(BaseModel):
     # The Bills list of each House whose Bills are listed, as fetched; none until the
     # Bills are loaded.
     bills_sources: list[Source]
+    # None until the day's attendance list is loaded, or while it is not published.
+    attendance: SittingAttendance | None
 
 
 class Recess(BaseModel):
@@ -173,6 +204,8 @@ class Constituency(BaseModel):
     name: str
     state: str
     state_slug: str
+    # The Constituency's page: /constituencies/{slug}.
+    slug: str
 
 
 class ConstituencyWithMember(Constituency):
@@ -221,6 +254,45 @@ class PartyAsOf(Party):
     recorded_since: dt.date
 
 
+class TimeInHouse(BaseModel):
+    """A Member's time in the House: from their first to their last Sitting in the
+    attendance lists."""
+
+    first_sitting: dt.date
+    last_sitting: dt.date
+
+
+class NotRequired(BaseModel):
+    """Sittings on which the register marks the Member "not required" to sign (NR), put
+    down to the Office they held that day; `office` is None for those no loaded Office
+    explains. They are left out of both numbers of the figure."""
+
+    office: Office | None
+    sittings: int
+
+
+class HouseAverage(BaseModel):
+    # The average, over the Members the figure applies to, of the part of their own
+    # Sittings on which they signed; and how many Members that is.
+    share: float
+    members: int
+
+
+class MemberAttendance(BaseModel):
+    """Signed the register on `signed` of `sittings` Sittings, over the Member's own time
+    in the House. `sittings` is 0 when the figure applies on none of them: it is then
+    "not applicable", never zero."""
+
+    signed: int
+    sittings: int
+    not_required: list[NotRequired]
+    house_average: HouseAverage | None
+    # The latest Sitting whose attendance list is loaded: Attendance is "data up to" it.
+    data_up_to: dt.date
+    # sansad.in's attendance page, as the lists were fetched (the earliest fetch).
+    source: Source
+
+
 class Member(BaseModel):
     slug: str
     mpsno: int
@@ -244,6 +316,9 @@ class Member(BaseModel):
     # The Bills list of each House whose Bills are listed, as fetched; none until the
     # Bills are loaded.
     bills_sources: list[Source]
+    # None until the Member is in a loaded attendance list.
+    time_in_house: TimeInHouse | None
+    attendance: MemberAttendance | None
 
 
 class MinistryBrief(BaseModel):
@@ -257,8 +332,10 @@ class Office(BaseModel):
     level: MinisterLevel | None
     ministries: list[MinistryBrief]
     first_date: dt.date
-    # None while the Office is still held.
+    # None while the Office is still held, and when it is over but its last day is not
+    # published (`end_not_published`).
     last_date: dt.date | None
+    end_not_published: bool
     # The page that gives its dates.
     source: Source
 
@@ -289,6 +366,44 @@ class Person(BaseModel):
     # The Bills list of each House whose Bills are listed, as fetched; none until the
     # Bills are loaded.
     bills_sources: list[Source]
+
+
+class ConstituencyMember(BaseModel):
+    slug: str
+    name: str
+    party: Party
+    sitting: bool
+    # None until the Member is in a loaded attendance list.
+    time_in_house: TimeInHouse | None
+
+
+class Vacancy(BaseModel):
+    """A period when the Constituency had no Member: from the seat falling vacant until the
+    next Member's first Sitting."""
+
+    # The day the seat fell vacant, as the outgoing Member's position history publishes it
+    # (`since_source`); where no day is published, or no Member held the seat before, the
+    # first Sitting at which no Member sat for it.
+    since: dt.date
+    since_source: Source | None
+    # The first Sitting of the Member who came next; None while it lasts.
+    until: dt.date | None
+    # The Sittings with a loaded attendance list within it at which no Member sat.
+    sittings: int
+
+
+class ConstituencyPage(Constituency):
+    # The sitting Member, or None while the Constituency is vacant.
+    member: MemberBrief | None
+    # Every Member who held it in the 18th Lok Sabha, earliest first, and its Vacancies.
+    members: list[ConstituencyMember]
+    vacancies: list[Vacancy]
+    # Who holds it comes from the Member list, and their dates from the attendance lists
+    # (sansad.in's attendance page, as of the earliest fetch).
+    sources: ListSources | None
+    attendance_source: Source | None
+    # The latest Sitting whose attendance list is loaded.
+    data_up_to: dt.date | None
 
 
 class PersonBrief(BaseModel):
@@ -534,6 +649,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 for b in moved
             ]
             bills_sources = _bills_sources(connection, [b.bill for b in bills])
+            day_attendance = _sitting_attendance(connection, date)
         return Sitting(
             date=date,
             session=row.session,
@@ -542,6 +658,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             debates_source=debates_source,
             bills=bills,
             bills_sources=bills_sources,
+            attendance=day_attendance,
         )
 
     @app.get("/search")
@@ -591,6 +708,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
         with engine.connect() as connection:
             row = connection.execute(
                 select(
+                    member.c.id.label("member_id"),
                     member.c.slug,
                     member.c.sitting,
                     member.c.listed_at,
@@ -621,6 +739,14 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 connection, bill.c.in_charge_person_id == row.person_id, bill.c.kind == BillKind.PRIVATE_MEMBER
             )
             bills_sources = _bills_sources(connection, private_members_bills)
+            figures = _attendance_figures(connection)
+            figure = figures.get(row.member_id)
+            not_required = (
+                _not_required(connection, row.member_id, held_offices(connection).get(row.mpsno, []), offices)
+                if figure
+                else []
+            )
+            data_up_to, source = _attendance_source(connection)
         profile = profile_url(House.LOK_SABHA, row.mpsno)
         return Member(
             slug=row.slug,
@@ -643,6 +769,98 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             offices=offices,
             private_members_bills=private_members_bills,
             bills_sources=bills_sources,
+            time_in_house=figure.time if figure else None,
+            attendance=(
+                MemberAttendance(
+                    signed=figure.attendance.signed,
+                    sittings=figure.attendance.sittings,
+                    not_required=not_required,
+                    house_average=_house_average(figures.values()),
+                    data_up_to=data_up_to,
+                    source=source,
+                )
+                if figure and data_up_to and source
+                else None
+            ),
+        )
+
+    @app.get("/constituencies/{slug}")
+    def get_constituency(slug: str) -> ConstituencyPage:
+        with engine.connect() as connection:
+            found = next(
+                (row for row in connection.execute(select(constituency)).all() if _constituency_slug(row.name, row.state) == slug),
+                None,
+            )
+            if found is None:
+                raise HTTPException(404, "No such Constituency")
+            latest = _latest_party()
+            rows = connection.execute(
+                select(
+                    member.c.id,
+                    member.c.mpsno,
+                    member.c.slug,
+                    member.c.sitting,
+                    member.c.vacated_on,
+                    member.c.vacated_fetched_at,
+                    person.c.name,
+                    latest.c.party,
+                    latest.c.short_name,
+                )
+                .join(person, person.c.mpsno == member.c.mpsno)
+                .outerjoin(latest, latest.c.member_id == member.c.id)
+                .where(member.c.constituency_id == found.id, member.c.lok_sabha == LOK_SABHA)
+            ).all()
+            figures = _attendance_figures(connection)
+            published = _published_sittings(connection)
+            sources = _list_sources(connection)
+            data_up_to, attendance_source = _attendance_source(connection)
+        members = sorted(
+            (
+                ConstituencyMember(
+                    slug=row.slug,
+                    name=row.name,
+                    party=Party(name=row.party, short_name=row.short_name),
+                    sitting=row.sitting,
+                    time_in_house=figures[row.id].time if row.id in figures else None,
+                )
+                for row in rows
+            ),
+            # Earliest first; one not yet in any attendance list last.
+            key=lambda m: (m.time_in_house is None, m.time_in_house.first_sitting if m.time_in_house else None, m.name),
+        )
+        sitting_member = next((m for m in members if m.sitting), None)
+        return ConstituencyPage(
+            **_constituency(found.name, found.state).model_dump(),
+            member=(
+                MemberBrief(slug=sitting_member.slug, name=sitting_member.name, party=sitting_member.party)
+                if sitting_member
+                else None
+            ),
+            members=members,
+            vacancies=_vacancies(
+                [
+                    _Tenure(
+                        time=figures[row.id].time,
+                        sitting=row.sitting,
+                        vacated_on=row.vacated_on,
+                        vacated_source=(
+                            Source(
+                                credit=CREDIT,
+                                url=profile_url(House.LOK_SABHA, row.mpsno),
+                                fetched_at=row.vacated_fetched_at.astimezone(IST),
+                            )
+                            if row.vacated_fetched_at
+                            else None
+                        ),
+                    )
+                    for row in rows
+                    if row.id in figures
+                ],
+                published,
+            ),
+            sources=sources,
+            attendance_source=attendance_source,
+            data_up_to=data_up_to,
         )
 
     @app.get("/people/{slug}")
@@ -856,7 +1074,12 @@ def _constituencies(connection: Connection) -> list[ConstituencyWithMember]:
 
 
 def _constituency(name: str, state: str) -> Constituency:
-    return Constituency(name=name, state=state, state_slug=slugify(state))
+    return Constituency(name=name, state=state, state_slug=slugify(state), slug=_constituency_slug(name, state))
+
+
+def _constituency_slug(name: str, state: str) -> str:
+    """A Constituency's address, as its Members' addresses end: "wayanad-keralam"."""
+    return slugify(f"{name} {state}")
 
 
 def _latest_party() -> Subquery:
@@ -924,6 +1147,7 @@ def _offices(connection: Connection, person_id: int) -> list[Office]:
             ministries=ministries.get(row.id, []),
             first_date=row.first_date,
             last_date=row.last_date,
+            end_not_published=row.end_not_published,
             source=_office_source(row),
         )
         for row in rows
@@ -965,6 +1189,8 @@ def _holders(connection: Connection, day: dt.date, ministry_id: int | None = Non
             office.c.kind == OfficeKind.MINISTER,
             office.c.first_date <= day,
             or_(office.c.last_date.is_(None), office.c.last_date >= day),
+            # Over, though its last day is not published: not held today.
+            ~office.c.end_not_published,
         )
     )
     if ministry_id is not None:
@@ -1104,6 +1330,133 @@ def _in_charge(connection: Connection, row: Any, documents: Sequence[Any]) -> In
     )
 
 
+def _in_this_house[Q: Select[*tuple[Any, ...]]](query: Q) -> Q:
+    """`query` of the attendance table, kept to the entries of the 18th Lok Sabha's Members."""
+    return query.join(member, member.c.id == attendance.c.member_id).where(member.c.lok_sabha == LOK_SABHA)
+
+
+@dataclass(frozen=True)
+class _Counted:
+    """A Member's Attendance, counted from their codes, and the time in the House it is
+    counted over."""
+
+    attendance: Attendance
+    time: TimeInHouse
+
+
+def _attendance_figures(connection: Connection) -> dict[int, _Counted]:
+    """Every Member's Attendance in the 18th Lok Sabha, by Member id: one count of each
+    code over their own time in the House, which runs from their first to their last
+    Sitting in the attendance lists."""
+    rows = connection.execute(
+        _in_this_house(
+            select(
+                attendance.c.member_id,
+                attendance.c.code,
+                func.count().label("sittings"),
+                func.min(attendance.c.date).label("first_sitting"),
+                func.max(attendance.c.date).label("last_sitting"),
+            )
+        ).group_by(attendance.c.member_id, attendance.c.code)
+    ).all()
+    by_member: dict[int, list[Any]] = {}
+    for row in rows:
+        by_member.setdefault(row.member_id, []).append(row)
+    return {
+        member_id: _Counted(
+            attendance=count_attendance({AttendanceCode(row.code): row.sittings for row in codes}),
+            time=TimeInHouse(
+                first_sitting=min(row.first_sitting for row in codes),
+                last_sitting=max(row.last_sitting for row in codes),
+            ),
+        )
+        for member_id, codes in by_member.items()
+    }
+
+
+def _house_average(figures: Collection[_Counted]) -> HouseAverage | None:
+    """The House average over the Members the figure applies to: those with any Sitting
+    on which the register counts them as signing or not."""
+    shares = [f.attendance.share for f in figures]
+    average = house_average(shares)
+    if average is None:
+        return None
+    return HouseAverage(share=average, members=sum(share is not None for share in shares))
+
+
+def _not_required(
+    connection: Connection, member_id: int, held: list[HeldOffice], offices: list[Office]
+) -> list[NotRequired]:
+    """The Sittings a Member was not required to sign, put down to the Offices held then."""
+    days = connection.execute(
+        select(attendance.c.date).where(
+            attendance.c.member_id == member_id, attendance.c.code == AttendanceCode.NOT_REQUIRED
+        )
+    ).scalars()
+    measured = not_required_while(days, held)
+    found = [
+        NotRequired(office=_matching(offices, n.office), sittings=len(n.sittings)) for n in measured.not_applicable
+    ]
+    if measured.sittings:
+        found.append(NotRequired(office=None, sittings=len(measured.sittings)))
+    return found
+
+
+def _matching(offices: list[Office], held: HeldOffice) -> Office | None:
+    return next(
+        (
+            o
+            for o in offices
+            if (o.kind, o.level, o.first_date, o.last_date) == (held.kind, held.level, held.first_date, held.last_date)
+        ),
+        None,
+    )
+
+
+def _published_sittings(connection: Connection) -> list[dt.date]:
+    """The Sittings whose attendance lists are loaded, in date order."""
+    return list(connection.execute(_in_this_house(select(attendance.c.date).distinct()).order_by(attendance.c.date)).scalars())
+
+
+def _attendance_source(connection: Connection) -> tuple[dt.date | None, Source | None]:
+    """The latest Sitting whose attendance list is loaded ("data up to"), and sansad.in's
+    attendance page as the lists were fetched, as of the earliest fetch."""
+    data_up_to = connection.execute(_in_this_house(select(func.max(attendance.c.date)))).scalar_one()
+    fetched_at = connection.execute(
+        select(func.min(record_source.c.fetched_at)).where(record_source.c.record_type.startswith(ATTENDANCE_SOURCES))
+    ).scalar_one()
+    if data_up_to is None or fetched_at is None:
+        return None, None
+    return data_up_to, Source(credit=CREDIT, url=ATTENDANCE_PAGE, fetched_at=fetched_at.astimezone(IST))
+
+
+def _sitting_attendance(connection: Connection, day: dt.date) -> SittingAttendance | None:
+    """A Sitting's attendance list, with each Member's page, if it is loaded and published."""
+    source = _source(connection, attendance_source(day))
+    rows = connection.execute(
+        _in_this_house(
+            select(attendance.c.code, member.c.slug, person.c.name, constituency.c.name.label("constituency"))
+        )
+        .join(person, person.c.mpsno == member.c.mpsno)
+        .join(constituency, constituency.c.id == member.c.constituency_id)
+        .where(attendance.c.date == day)
+    ).all()
+    if source is None or not rows:
+        return None
+    counted = count_attendance(Counter(AttendanceCode(row.code) for row in rows))
+    order = list(AttendanceCode)
+    return SittingAttendance(
+        signed=counted.signed,
+        not_signed=counted.sittings - counted.signed,
+        not_required=counted.not_required,
+        entries=[
+            SittingAttendanceEntry(slug=row.slug, name=row.name, constituency=row.constituency, code=row.code)
+            for row in sorted(rows, key=lambda row: (order.index(AttendanceCode(row.code)), row.name))
+        ],
+        source=source,
+    )
+
+
 def _bills_sources(connection: Connection, bills: Sequence[BillBrief]) -> list[Source]:
     """Where a list of Bills comes from: the Bills list of each House whose Bills are in
     it, credited to its Secretariat, as fetched. A list with no Bills in it credits the
@@ -1120,3 +1473,51 @@ def _bills_sources(connection: Connection, bills: Sequence[BillBrief]) -> list[S
         for house in House
         if house in houses
     ]
+
+
+@dataclass(frozen=True)
+class _Tenure:
+    """A Member's time in the House for a Constituency, and the day their seat fell vacant
+    if their position history publishes one."""
+
+    time: TimeInHouse
+    sitting: bool
+    vacated_on: dt.date | None
+    vacated_source: Source | None
+
+
+def _vacancies(tenures: Sequence[_Tenure], published: Sequence[dt.date]) -> list[Vacancy]:
+    """A Constituency's Vacancies: before its first Member in the attendance lists, between
+    one Member and the next, and after a Member who no longer sits. Each starts on the day
+    the seat fell vacant, as the outgoing Member's position history publishes it, or else
+    at the first Sitting at which no Member sat, and lasts until the next Member's first
+    Sitting. A published day that disagrees with the lists (a Member listed after it) is
+    kept: it is reported when loading, and the Sittings the Member is listed at are not
+    counted as vacant."""
+    tenures = sorted(tenures, key=lambda t: t.time.first_sitting)
+
+    def unheld(since: dt.date, until: dt.date | None) -> list[dt.date]:
+        return [
+            day
+            for day in published
+            if since <= day
+            and (until is None or day < until)
+            and not any(t.time.first_sitting <= day <= t.time.last_sitting for t in tenures)
+        ]
+
+    vacancies: list[Vacancy] = []
+    for outgoing, following in pairwise([None, *tenures, None]):
+        if outgoing and outgoing.sitting and following is None:
+            continue  # held now
+        until = following.time.first_sitting if following else None
+        if outgoing and outgoing.vacated_on:
+            since, source = outgoing.vacated_on, outgoing.vacated_source
+            if until is not None and since >= until:
+                continue
+        else:
+            missed = unheld(outgoing.time.last_sitting + dt.timedelta(days=1) if outgoing else dt.date.min, until)
+            if not missed:
+                continue
+            since, source = missed[0], None
+        vacancies.append(Vacancy(since=since, since_source=source, until=until, sittings=len(unheld(since, until))))
+    return vacancies

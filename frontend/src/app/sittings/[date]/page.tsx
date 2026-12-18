@@ -1,6 +1,6 @@
-// A Sitting: its date, Session and Sitting period, and the Bills introduced in or passed
-// by the Lok Sabha that day. Later tickets add its papers, Questions, debate items and
-// Attendance.
+// A Sitting: its date, Session and Sitting period, the Bills introduced in or passed by
+// the Lok Sabha that day, and its Attendance. Later tickets add its papers, Questions
+// and debate items.
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { findSitting } from "@/lib/api";
@@ -8,6 +8,7 @@ import { stageTitle } from "@/lib/bills";
 import { formatDate, formatRange } from "@/lib/dates";
 import { format, getMessages, list } from "@/lib/messages";
 import { BillList, BillSources } from "../../BillList";
+import { SittingAttendance } from "../../SittingAttendance";
 import { SourceNote } from "../../SourceNote";
 
 export default async function SittingPage({ params }: PageProps<"/sittings/[date]">) {
@@ -42,6 +43,14 @@ export default async function SittingPage({ params }: PageProps<"/sittings/[date
       {sitting.source && <SourceNote source={sitting.source} />}
       {sitting.debates_source && <SourceNote source={sitting.debates_source} fetchedAt={m.source.debatesFetchedAt} />}
       {sitting.bills.length > 0 && <BillSources sources={sitting.bills_sources} />}
+      {sitting.attendance ? (
+        <SittingAttendance attendance={sitting.attendance} />
+      ) : (
+        <>
+          <h2 className="section-title">{m.attendance.sittingTitle}</h2>
+          <p className="note">{m.attendance.sittingNotLoaded}</p>
+        </>
+      )}
     </>
   );
 }

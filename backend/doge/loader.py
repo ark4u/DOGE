@@ -13,8 +13,9 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import re
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from itertools import pairwise
@@ -36,6 +37,8 @@ from doge.db import (
     SITTING_DAYS,
     SPEAKER,
     VACANT_CONSTITUENCIES,
+    attendance,
+    attendance_source,
     bill,
     bill_document,
     bill_text,
@@ -56,15 +59,20 @@ from doge.db import (
     sitting_period,
 )
 from doge.offices import (
+    MinisterialOffice,
     MinisterLevel,
     Ministry,
     OfficeKind,
     Period,
     held_periods,
     ministerial_offices,
+    period_start,
     prime_ministers_terms,
 )
+from doge.record import HeldOffice, held_offices, not_required_while
 from doge.sansad import (
+    AttendanceCode,
+    AttendanceEntry,
     BillKind,
     BillRecord,
     CouncilMinister,
@@ -257,28 +265,33 @@ def _days_outside(day: date, period: tuple[date, date]) -> int:
 
 
 def load_members(engine: Engine, client: SourceClient) -> int:
-    """Load the 18th Lok Sabha's sitting Members, with their Persons, Constituencies and
-    Parties, and store each sitting Member's Party as of today (IST).
+    """Load the 18th Lok Sabha's Members, sitting and former, with their Persons,
+    Constituencies and Parties, and store each listed Member's Party as the list gives
+    it today (IST). Return how many Members are sitting.
 
     Loading again is safe: records are updated in place, a Member who has left the
-    list is marked as no longer sitting, and a second load on the same day replaces
-    that day's Party snapshot. Both answers are read and checked in full before
-    anything is written, so an answer that cannot be trusted fails loudly and leaves
-    the records already loaded untouched.
+    list or is listed as no longer sitting (died, resigned) is marked so, and a second
+    load on the same day replaces that day's Party snapshot. Both answers are read and
+    checked in full before anything is written, so an answer that cannot be trusted
+    fails loudly and leaves the records already loaded untouched.
 
     A Constituency is vacant when no sitting Member holds it. The vacancy list adds
     the vacant Constituencies the Member list cannot name; where the two lists
     disagree about a Constituency, the Member list wins.
     """
-    members = client.sitting_members()
+    members = client.members()
     vacant = client.vacant_constituencies()
-    held = Counter((m.state, m.constituency) for m in members.value)
+    for m in members.value:
+        if not m.sitting:
+            log.info("%s (LS %d) is listed as %s for %s, %s", m.name, m.mpsno, m.status, m.constituency, m.state)
+    listed = {(m.state, m.constituency) for m in members.value}
+    held = Counter((m.state, m.constituency) for m in members.value if m.sitting)
     shared = sorted(f"{name}, {state}" for (state, name), count in held.items() if count > 1)
     if shared:
         raise ShapeChanged(members.url, f"more than one sitting Member for {'; '.join(shared)}")
     slugs = {
         (state, name): slugify(f"{name} {state}")
-        for state, name in sorted(set(held) | {(c.state, c.constituency) for c in vacant.value})
+        for state, name in sorted(listed | {(c.state, c.constituency) for c in vacant.value})
     }
     today = members.fetched_at.astimezone(IST).date()
 
@@ -306,7 +319,7 @@ def load_members(engine: Engine, client: SourceClient) -> int:
         # More would mean two answers write one Constituency or state differently.
         known = connection.execute(select(func.count()).select_from(constituency)).scalar_one()
         if known > CONSTITUENCIES:
-            new = sorted(f"{name}, {state}" for (state, name) in slugs if (state, name) not in held)
+            new = sorted(f"{name}, {state}" for (state, name) in slugs if (state, name) not in listed)
             raise ShapeChanged(
                 vacant.url,
                 f"the lists name {known} Constituencies, more than the {CONSTITUENCIES} there are; "
@@ -320,7 +333,7 @@ def load_members(engine: Engine, client: SourceClient) -> int:
                     "mpsno": m.mpsno,
                     "constituency_id": constituency_ids[(m.state, m.constituency)],
                     "slug": f"{m.mpsno}-{slugs[(m.state, m.constituency)]}",
-                    "sitting": True,
+                    "sitting": m.sitting,
                     "listed_at": members.fetched_at,
                 }
                 for m in members.value
@@ -350,7 +363,7 @@ def load_members(engine: Engine, client: SourceClient) -> int:
         )
         _record_source(connection, MEMBERS, members.url, members.fetched_at)
         _record_source(connection, VACANT_CONSTITUENCIES, vacant.url, vacant.fetched_at)
-    return len(members.value)
+    return sum(m.sitting for m in members.value)
 
 
 # The Offices the Lok Sabha's own pages list, and where each one's source is recorded.
@@ -379,6 +392,8 @@ class _Office:
     ministries: tuple[Ministry, ...]
     source_url: str
     fetched_at: datetime
+    # Over, although its source publishes no last day (period.last is None too).
+    end_not_published: bool = False
 
 
 def load_offices(engine: Engine, client: SourceClient) -> int:
@@ -395,7 +410,10 @@ def load_offices(engine: Engine, client: SourceClient) -> int:
 
     An Office whose dates the sources do not give exactly is reported and not loaded,
     and so is one held by a Person the Member list does not name: run the members step
-    first. Every answer is read and checked before anything is written, so one that
+    first. One exception: a ministerial Office left open in the history of a Member the
+    Council of Ministers list no longer names is over, but its last day is not
+    published. It is loaded with its first day and marked so, and never given an end
+    date the sources do not state. Every answer is read and checked before anything is written, so one that
     cannot be trusted fails loudly and leaves the Offices already loaded untouched.
     """
     council = client.council_of_ministers()
@@ -465,6 +483,7 @@ def load_offices(engine: Engine, client: SourceClient) -> int:
                     level=o.level,
                     first_date=o.period.first,
                     last_date=o.period.last,
+                    end_not_published=o.end_not_published,
                     source_url=o.source_url,
                     fetched_at=o.fetched_at,
                 )
@@ -500,14 +519,15 @@ def _ministerial(
     found = read.offices
     current = [o for o in found if o.period.last is None]
     minister = ministers.get(holder)
+    ended: set[MinisterialOffice] = set()
     if minister is None and current:
         for o in current:
             log.warning(
                 "%s is not in the Council of Ministers list, but their position history gives no end to their "
-                "Office as %s since %s; it is left out until an end date is published",
+                "Office as %s since %s; it is loaded with its end date not published",
                 who, o.appointment.level, o.period.first,
             )  # fmt: skip
-        found = [o for o in found if o.period.last is not None]
+        ended = set(current)
     elif minister is not None and not current:
         log.warning(
             "%s (%s) is a %s in the Council of Ministers list, but their position history gives no "
@@ -531,6 +551,7 @@ def _ministerial(
             o.appointment.ministries,
             profile_url(*holder),
             fetched.fetched_at,
+            end_not_published=o in ended,
         )
         for o in found
     ]
@@ -558,6 +579,231 @@ def _office_holders(kind: OfficeKind, fetched: Fetched[OfficeHolders]) -> list[_
             for period in read.offices
         ]
     return offices
+
+
+def load_attendance(engine: Engine, client: SourceClient) -> int:
+    """Replace the 18th Lok Sabha's Attendance with each Sitting's attendance list, as the
+    Lok Sabha Secretariat publishes it, and return how many entries were loaded.
+
+    Every Sitting the sessions step loaded is read, and each entry is put down to the
+    Member the members step loaded under its number, so run those two steps first, and
+    the offices step to check the register against the Offices held.
+
+    A Member's time in the House runs from their first to their last Sitting in these
+    lists. Where the lists, the Member list, the position histories and the Offices
+    disagree, the disagreement is reported and the lists are loaded as they are: dates
+    are never guessed or corrected. A Member's position history is read when their time
+    is not the whole term or the Member list does not call them sitting: those are the
+    by-elections, deaths and resignations it should date. For a Member who no longer
+    sits, the day it gives for their leaving is stored as the day their seat fell vacant,
+    where it gives one day; a Vacancy starts on it.
+
+    Every list is read and checked before anything is written, so one that cannot be
+    trusted fails loudly and leaves the Attendance already loaded untouched.
+    """
+    with engine.connect() as connection:
+        sittings = connection.execute(
+            select(sitting.c.date, sitting.c.session).where(sitting.c.lok_sabha == LOK_SABHA).order_by(sitting.c.date)
+        ).all()
+        members = connection.execute(
+            select(member.c.id, member.c.mpsno, member.c.sitting).where(member.c.lok_sabha == LOK_SABHA)
+        ).all()
+        offices = held_offices(connection)
+    if not sittings:
+        log.warning("No Sittings are loaded, so no Attendance is: run the sessions step first")
+        return 0
+    lists = {row.date: client.attendance(row.session, row.date) for row in sittings}
+
+    memberships: dict[int, list[int]] = {}
+    for row in members:
+        memberships.setdefault(row.mpsno, []).append(row.id)
+    sitting_now = {row.mpsno: row.sitting for row in members}
+    codes: dict[int, dict[date, AttendanceCode]] = {}
+    unplaced: dict[int, tuple[AttendanceEntry, date]] = {}
+    for day, fetched in lists.items():
+        if not fetched.value:
+            log.warning("No attendance list is published for the Sitting of %s yet", day)
+        for entry in fetched.value:
+            if len(memberships.get(entry.mpsno, [])) == 1:
+                codes.setdefault(entry.mpsno, {})[day] = entry.code
+            else:
+                unplaced.setdefault(entry.mpsno, (entry, day))
+    for entry, day in unplaced.values():
+        _report_unplaced(entry, day, len(memberships.get(entry.mpsno, [])))
+    published = [day for day, fetched in lists.items() if fetched.value]
+    vacated = _check_times(client, codes, published, sitting_now)
+    _check_offices(codes, offices)
+
+    rows = [
+        {"member_id": memberships[mpsno][0], "date": day, "code": code}
+        for mpsno, days in codes.items()
+        for day, code in days.items()
+    ]
+    with engine.begin() as connection:
+        connection.execute(
+            delete(attendance).where(
+                attendance.c.member_id.in_(select(member.c.id).where(member.c.lok_sabha == LOK_SABHA))
+            )
+        )
+        if rows:
+            connection.execute(insert(attendance), rows)
+        for day, fetched in lists.items():
+            _record_source(connection, attendance_source(day), fetched.url, fetched.fetched_at)
+        connection.execute(
+            update(member).where(member.c.lok_sabha == LOK_SABHA).values(vacated_on=None, vacated_fetched_at=None)
+        )
+        for mpsno, day in vacated.items():
+            connection.execute(
+                update(member)
+                .where(member.c.id == memberships[mpsno][0])
+                .values(vacated_on=day.value, vacated_fetched_at=day.fetched_at)
+            )
+    return len(rows)
+
+
+def _report_unplaced(entry: AttendanceEntry, day: date, memberships: int) -> None:
+    """Reports a Person in the attendance lists, first on `day`, whose entries cannot be
+    put down to one Membership; their entries are left out."""
+    if memberships:
+        log.warning(
+            "LS %d (%s) holds %d Memberships of the %dth Lok Sabha, and the attendance lists do not say "
+            "which an entry is for; their entries are left out (first on %s)",
+            entry.mpsno, entry.name, memberships, LOK_SABHA, day,
+        )  # fmt: skip
+    else:
+        log.warning(
+            "LS %d (%s) is in the attendance list of %s but not in the Member list; their entries are left out",
+            entry.mpsno, entry.name, day,
+        )  # fmt: skip
+
+
+# A position history's line for joining the 18th Lok Sabha: "Elected to 18th Lok Sabha",
+# "Re-elected to 18th Lok Sabha (4th Term)", "Elected in bye-election to 18th Lok Sabha",
+# but not "Elected as Speaker, 18th Lok Sabha".
+_JOINED = re.compile(rf"\belected\b(?!\s+as\b).*\b{LOK_SABHA}th\s+lok\s+sabha\b", re.I)
+# A line for leaving the House: "Passed away at Shillong", "Resigned his seat from Nagaon
+# Parliamentary Constituency". Lines about a state's House, a committee or a ministry
+# are about leaving something else.
+_LEFT = re.compile(r"\b(?:passed away|died|resign\w*|disqualified|unseated)\b", re.I)
+_LEFT_SOMETHING_ELSE = re.compile(r"\b(?:assembly|legislative|council|committee|minist\w*|rajya sabha)\b", re.I)
+
+
+def _check_times(
+    client: SourceClient,
+    codes: Mapping[int, Mapping[date, AttendanceCode]],
+    published: list[date],
+    sitting_now: Mapping[int, bool],
+) -> dict[int, Fetched[date]]:
+    """Checks each Member's time in the House, from their first to their last Sitting in
+    the attendance lists, against the Member list and, where it is not the whole term,
+    their position history. Reports every disagreement. Returns, for each Member who no
+    longer sits and whose history gives one day for their leaving, that day: the day
+    their seat fell vacant."""
+    vacated: dict[int, Fetched[date]] = {}
+    if not published:
+        return vacated
+    first_sitting, latest = published[0], published[-1]
+    for mpsno, sitting_member in sorted(sitting_now.items()):
+        days = sorted(codes.get(mpsno, {}))
+        who = f"LS {mpsno}"
+        if not days:
+            log.warning("%s is in the Member list but in none of the attendance lists", who)
+            continue
+        first, last = days[0], days[-1]
+        if missed := [day for day in published if first <= day <= last and day not in codes[mpsno]]:
+            log.warning(
+                "%s is missing from the attendance lists of %d Sittings within their time in the House, "
+                "%s to %s: first on %s",
+                who, len(missed), first, last, missed[0],
+            )  # fmt: skip
+        if sitting_member and last < latest:
+            log.warning(
+                "%s is sitting by the Member list, but not in the attendance lists since %s (latest list: %s)",
+                who, last, latest,
+            )  # fmt: skip
+        if first == first_sitting and last == latest and sitting_member:
+            continue
+        history = client.positions_held(House.LOK_SABHA, mpsno)
+        _check_joined(who, history.value, first, published)
+        if last < latest or not sitting_member:
+            left_on = _check_left(who, history.value, last, published)
+            if left_on and not sitting_member:
+                vacated[mpsno] = Fetched(history.url, history.fetched_at, left_on)
+    return vacated
+
+
+def _check_joined(who: str, history: Sequence[Position], first: date, published: list[date]) -> None:
+    joined = [(p, period_start(p.period)) for p in history if _JOINED.search(p.position)]
+    if not joined:
+        log.warning("%s first sat on %s, and their position history gives no election to the House", who, first)
+        return
+    for _, start in joined:
+        # They joined on the start date at the earliest, and first sat at the first
+        # Sitting that followed it.
+        if start and start[0] <= first and not any(start[1] < day < first for day in published):
+            return
+    said, _ = joined[0]
+    log.warning(
+        "%s first sat on %s by the attendance lists, but their position history says %r, %r",
+        who, first, said.position.strip(), said.period.strip(),
+    )  # fmt: skip
+
+
+def _check_left(who: str, history: Sequence[Position], last: date, published: list[date]) -> date | None:
+    """Checks a Member's last Sitting against the lines of their position history that say
+    they left the House, and returns the day those lines give, if they give one day."""
+    left = [
+        (p, start)
+        for p in history
+        if _LEFT.search(p.position)
+        and not _LEFT_SOMETHING_ELSE.search(p.position)
+        and (start := period_start(p.period)) is not None
+        and start[1] >= published[0]
+    ]
+    if not left:
+        log.warning("%s last sat on %s, and their position history gives no date they left the House", who, last)
+        return None
+    days = {earliest for _, (earliest, latest) in left if earliest == latest}
+    # They sat until the day they left at the latest, and at every Sitting before it.
+    if not any(last <= latest and not any(last < day < earliest for day in published) for _, (earliest, latest) in left):
+        said, _ = left[0]
+        log.warning(
+            "%s last sat on %s by the attendance lists, but their position history says %r, %r",
+            who, last, said.position.strip(), said.period.strip(),
+        )  # fmt: skip
+    if len(days) != 1:
+        log.warning(
+            "%s's position history gives %s for their leaving the House, not one day: a Vacancy after them "
+            "starts at the first Sitting without a Member",
+            who, sorted(days) or [p.period.strip() for p, _ in left],
+        )  # fmt: skip
+        return None
+    return days.pop()
+
+
+def _check_offices(codes: Mapping[int, Mapping[date, AttendanceCode]], offices: Mapping[int, list[HeldOffice]]) -> None:
+    """Reports where the register and the Offices disagree: a Member marked not required to
+    sign while holding no Office, or coded as signing or not while holding one. The codes
+    are counted as they are."""
+    if not offices:
+        log.info("No Offices are loaded, so the register's \"not required\" codes are not checked against them")
+        return
+    for mpsno, days in sorted(codes.items()):
+        held = offices.get(mpsno, [])
+        unexplained = not_required_while([d for d, c in days.items() if c is AttendanceCode.NOT_REQUIRED], held)
+        if unexplained.sittings:
+            log.warning(
+                "LS %d is not required to sign on %d Sittings, %s to %s, while holding no Office loaded",
+                mpsno, len(unexplained.sittings), unexplained.sittings[0], unexplained.sittings[-1],
+            )  # fmt: skip
+        for o in held:
+            coded = sorted(d for d, c in days.items() if o.covers(d) and c is not AttendanceCode.NOT_REQUIRED)
+            if coded:
+                log.warning(
+                    "LS %d is coded as signing or not on %d Sittings, %s to %s, while %s; "
+                    "they are counted as the register says",
+                    mpsno, len(coded), coded[0], coded[-1], o.level or o.kind,
+                )  # fmt: skip
 
 
 def load_bills(engine: Engine, client: SourceClient) -> int:
@@ -761,8 +1007,8 @@ PHOTO_REFRESH = timedelta(days=30)
 
 
 def load_photos(engine: Engine, client: SourceClient) -> int:
-    """Keep our own copy of the official photo of each sitting Member and each Person
-    who holds or held an Office (ADR 0004).
+    """Keep our own copy of the official photo of each Member of the 18th Lok Sabha,
+    sitting or former, and each Person who holds or held an Office (ADR 0004).
 
     A photo is fetched when we have no copy from its current address, or when our
     copy is older than PHOTO_REFRESH. Copies no Person points to any more are
@@ -771,7 +1017,7 @@ def load_photos(engine: Engine, client: SourceClient) -> int:
     """
     fresh = select(photo.c.url).where(photo.c.fetched_at > client.clock.now() - PHOTO_REFRESH)
     shown = or_(
-        person.c.mpsno.in_(select(member.c.mpsno).where(member.c.sitting)),
+        person.c.mpsno.in_(select(member.c.mpsno).where(member.c.lok_sabha == LOK_SABHA)),
         person.c.id.in_(select(office.c.person_id)),
     )
     with engine.connect() as connection:
@@ -834,6 +1080,7 @@ STEPS: dict[str, tuple[Callable[[Engine, SourceClient], int], str]] = {
     "sessions": (load_sessions, "Sitting days and Sittings of the 18th Lok Sabha"),
     "members": (load_members, "sitting Members of the 18th Lok Sabha"),
     "offices": (load_offices, "Offices held during the 18th Lok Sabha"),
+    "attendance": (load_attendance, "Attendance entries for the 18th Lok Sabha's Sittings"),
     "bills": (load_bills, "Bills introduced in or taken up by the 18th Lok Sabha"),
     "photos": (load_photos, "new official photos"),
 }

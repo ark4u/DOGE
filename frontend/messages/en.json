@@ -75,7 +75,23 @@
     "mpFor": "MP for {constituency}, {state}",
     "formerMpFor": "Former MP for {constituency}, {state}",
     "vacant": "Vacant: no sitting MP",
-    "withParty": "{who} · {party}"
+    "vacantSince": "Vacant since {date}: no sitting MP",
+    "withParty": "{who} · {party}",
+    "page": "{constituency}, {state}",
+    "held": "Held by {name}",
+    "members": "Members of the 18th Lok Sabha",
+    "datesNote": "Each MP’s dates are their first and last Sitting in the Lok Sabha’s attendance lists. A Vacancy runs from the day the seat fell vacant, as the former MP’s position history gives it, or else from the first Sitting with no MP, until the next MP’s first Sitting.",
+    "memberDates": "{party} · {range}",
+    "noDates": "{party} · not yet in the attendance lists",
+    "former": "former MP",
+    "vacancy": "Vacant",
+    "vacancyUntil": "From {since} until the next MP first sat on {until}: {missed}.",
+    "vacancyOpen": "Since {since}: {missed}.",
+    "sinceVacated": "{date} (when the seat fell vacant)",
+    "sinceSitting": "the Sitting of {date}",
+    "missedSittings": "no MP at {sittings}",
+    "noSittingMissed": "no Sitting fell in it",
+    "vacatedFetchedAt": "Day the seat fell vacant from the former MP’s position history, as fetched on {time}"
   },
   "state": {
     "allStates": "← All states"
@@ -93,7 +109,8 @@
     "profile": "sansad.in profile ↗",
     "notSitting": "Not in the latest official list of sitting Members.",
     "person": "All of their Memberships and Offices",
-    "privateMembersBills": "Private Member's Bills"
+    "privateMembersBills": "Private Member's Bills",
+    "partyAsListed": "as the Member list gives it on {date}"
   },
   "source": {
     "link": "Source: {credit} ↗",
@@ -138,7 +155,8 @@
       "minister_of_state_independent_charge": "Minister of State (Independent Charge)",
       "minister_of_state": "Minister of State"
     },
-    "since": "Since {date}"
+    "since": "Since {date}",
+    "endNotPublished": "From {date}; end date not published"
   },
   "record": {
     "notApplicable": "Not applicable while {office}"
@@ -221,5 +239,39 @@
       "synopsis": "Synopsis"
     },
     "document": "{label} ↗"
+  },
+  "attendance": {
+    "title": "Attendance",
+    "signed": "Signed the register on {signed} of {sittings}",
+    "sittings": {
+      "one": "{count} Sitting",
+      "other": "{count} Sittings"
+    },
+    "share": "{share} of their Sittings",
+    "houseAverage": "House average: {share}, over {members} Members, each measured over their own time in the House.",
+    "notRequiredWhile": "Left out: {sittings} on which they were not required to sign, while {office}.",
+    "notRequired": "Left out: {sittings} on which the register marks them not required to sign.",
+    "allNotRequired": "The register marks them not required to sign on all {sittings} of their time in the House.",
+    "measures": "This counts signing the attendance register, on paper or by app, not presence in the chamber. “Present but forgot to sign” counts as signed.",
+    "timeInHouse": "Measured over their time in the House, {range}: from their first to their last Sitting in the attendance lists.",
+    "dataUpTo": "Attendance data up to the Sitting of {date}.",
+    "fetchedAt": "Attendance lists as fetched on {time}",
+    "notLoaded": "Their Attendance has not been loaded yet.",
+    "sittingTitle": "Attendance",
+    "sittingSummary": "{signed} signed the register, {notSigned} did not sign, and {notRequired} were not required to sign.",
+    "members": {
+      "one": "{count} Member",
+      "other": "{count} Members"
+    },
+    "sittingNotLoaded": "The attendance list for this Sitting is not published yet.",
+    "codes": {
+      "S": "Signed the register",
+      "S*": "Signed through the mobile attendance app",
+      "S#": "Signed both the register and the app",
+      "NS": "Did not sign",
+      "NS@": "Present but forgot to sign (counted as signed)",
+      "NR": "Not required to sign"
+    },
+    "dayFetchedAt": "Attendance list as fetched on {time}"
   }
 }

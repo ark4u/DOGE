@@ -14,18 +14,18 @@ compose() { docker compose --project-name "${COMPOSE_PROJECT_NAME:-doge-browser-
 trap 'compose down --volumes --remove-orphans >/dev/null 2>&1' EXIT
 
 # The calendar, the debate dates of each of its nine Sessions, the Member lists, the
-# answers the offices step reads, and the Bills lists with the back covers of the
-# Government Bills' texts.
+# answers the offices step reads, every Sitting's attendance list, and the Bills lists
+# with the back covers of the Government Bills' texts.
 replays=(--replay /fixtures/session-dates-2026-12-18.json)
 for session in 1 2 3 4 5 6 7 8 9; do
   replays+=(--replay "/fixtures/debate-dates-session-$session-2026-12-18.json")
 done
 for saved in members vacant-constituencies council-of-ministers positions-held speaker deputy-speaker \
-  leader-of-opposition bills-lok-sabha bills-rajya-sabha bill-texts; do
+  leader-of-opposition attendance bills-lok-sabha bills-rajya-sabha bill-texts; do
   replays+=(--replay "/fixtures/$saved-2026-12-18.json")
 done
 
 compose up --detach --build --wait
 compose run --rm --no-deps --volume "$PWD/backend/tests/fixtures:/fixtures:ro" \
-  api python -m doge.loader sessions members offices bills "${replays[@]}"
+  api python -m doge.loader sessions members offices attendance bills "${replays[@]}"
 (cd frontend && BASE_URL="$SITE_URL" npx playwright test)

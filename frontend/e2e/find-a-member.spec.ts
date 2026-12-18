@@ -22,11 +22,11 @@ test("A citizen searches for their MP by name and opens the Member page", async 
     "href",
     "https://sansad.in/ls/members/biography/4022?from=members",
   );
-  await expect(page.getByRole("link", { name: /Source: Lok Sabha Secretariat/ })).toHaveAttribute(
+  const memberSource = page.locator("p.source").filter({ hasText: "Member list as fetched on 18 Dec 2026, 09:00 IST" });
+  await expect(memberSource.getByRole("link", { name: /Source: Lok Sabha Secretariat/ })).toHaveAttribute(
     "href",
     "https://sansad.in/ls/members/biography/4022?from=members",
   );
-  await expect(page.getByText("Member list as fetched on 18 Dec 2026, 09:00 IST")).toBeVisible();
 });
 
 test("The state list shows each Constituency's MP and marks vacant ones", async ({ page }) => {
@@ -37,7 +37,9 @@ test("The state list shows each Constituency's MP and marks vacant ones", async 
   await expect(page.getByText("42 Constituencies, 2 vacant")).toBeVisible();
   const basirhat = page.getByRole("listitem").filter({ hasText: "Basirhat" });
   await expect(basirhat).toContainText("Vacant");
-  await expect(basirhat.getByRole("link")).toHaveCount(0);
+  // The only link is to the Constituency's own page: no MP.
+  await expect(basirhat.getByRole("link")).toHaveText(["Basirhat"]);
+  await expect(basirhat.getByRole("link")).toHaveAttribute("href", "/constituencies/basirhat-west-bengal");
   await expect(page.getByText("Member list as fetched on 18 Dec 2026, 09:00 IST")).toBeVisible();
   await expect(page.getByText("Vacant Constituencies as fetched on 18 Dec 2026, 09:00 IST")).toBeVisible();
 });
