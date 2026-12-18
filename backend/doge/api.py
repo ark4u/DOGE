@@ -48,7 +48,16 @@ from doge.db import (
 )
 from doge.offices import MinisterLevel, OfficeKind
 from doge.record import Attendance, HeldOffice, count_attendance, held_offices, house_average, not_required_while
-from doge.sansad import FULL_DAY, SANSAD, AttendanceCode, House, PaperKind, profile_url
+from doge.sansad import (
+    FULL_DAY,
+    LOK_SABHA_HOME,
+    SANSAD,
+    AttendanceCode,
+    House,
+    PaperKind,
+    debate_hour,
+    profile_url,
+)
 from doge.search import Searchable, search
 from doge.slugs import slugify
 from doge.today import DayState, classify, read_calendar
@@ -176,12 +185,14 @@ class DayPapers(BaseModel):
     # and II), those not seen yet.
     waiting: list[PaperKind]
     # The hourly uncorrected debates published so far, in order, and the full day's.
-    debates: list[DebateHour]
-    full_day_debate: Published | None
+    uncorrected_debates: list[DebateHour]
+    uncorrected_full_day: Published | None
     # The day's calendar of papers and its list of uncorrected debates, as last fetched:
     # None until they are first read.
     source: Source | None
-    debates_source: Source | None
+    uncorrected_debates_source: Source | None
+    # sansad.in's own page whose calendar lists each day's papers, for a day not read here.
+    papers_page: str
 
 
 class LiveVideo(BaseModel):
@@ -495,38 +506,34 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             sitting_today = found.state is DayState.SITTING_DAY
             papers = _day_papers(connection, day) if sitting_today else None
             video = _live_video(connection) if sitting_today else None
-            coming = _day_papers(connection, found.next_sitting[0]) if found.next_sitting else None
+            coming = found.next_sitting_day
+            coming_papers = _day_papers(connection, coming.date) if coming else None
             source = _source(connection, SITTING_DAYS)
-        recess = found.recess
+        period, recess = found.period, found.recess
         return Today(
             date=day,
             state=found.state,
             session=found.session,
             sitting_period=(
-                SittingPeriod(number=found.period.number, first_date=found.period.first, last_date=found.period.last)
-                if found.period
-                else None
+                SittingPeriod(number=period.number, first_date=period.first, last_date=period.last) if period else None
             ),
             recess=(
-                Recess(
-                    after_sitting_period=recess[0].number,
-                    first_date=recess[0].last + dt.timedelta(days=1),
-                    last_date=recess[1].first - dt.timedelta(days=1),
-                )
+                Recess(after_sitting_period=recess.before.number, first_date=recess.first, last_date=recess.last)
                 if recess
                 else None
             ),
-            sitting_day=SittingDayNumber(number=found.number, of=found.of) if found.number and found.of else None,
+            sitting_day=(
+                SittingDayNumber(number=found.sitting_day_number, of=found.sitting_days)
+                if found.sitting_day_number and found.sitting_days
+                else None
+            ),
             papers=papers,
             live_video=video,
             next_sitting=(
                 NextSitting(
-                    date=found.next_sitting[0],
-                    session=found.next_sitting[1],
-                    days_away=(found.next_sitting[0] - day).days,
-                    papers=coming,
+                    date=coming.date, session=coming.session, days_away=(coming.date - day).days, papers=coming_papers
                 )
-                if found.next_sitting and coming
+                if coming and coming_papers
                 else None
             ),
             next_session=(
@@ -936,24 +943,20 @@ def _day_papers(connection: Connection, day: dt.date) -> DayPapers:
     debates = sorted((row for row in rows if row.kind == PaperKind.UNCORRECTED_DEBATE), key=lambda row: row.part)
     full_day = next((row for row in debates if row.part == FULL_DAY), None)
     debates_fetched = _source(connection, uncorrected_debates_source(day))
+    hours = [(row, debate_hour(row.part)) for row in debates if row.part != FULL_DAY]
     return DayPapers(
         date=day,
         papers=[
             Paper(kind=row.kind, number=int(row.part) if row.part else None, **_published(row)) for row in papers
         ],
         waiting=[kind for kind in EXPECTED_PAPERS if kind not in {row.kind for row in papers}],
-        debates=[
-            DebateHour(
-                starts=dt.time.fromisoformat(row.part[:5]), ends=dt.time.fromisoformat(row.part[6:]), **_published(row)
-            )
-            for row in debates
-            if row.part != FULL_DAY
-        ],
-        full_day_debate=Published(**_published(full_day)) if full_day else None,
+        uncorrected_debates=[DebateHour(starts=starts, ends=ends, **_published(row)) for row, (starts, ends) in hours],
+        uncorrected_full_day=Published(**_published(full_day)) if full_day else None,
         source=_source(connection, day_papers_source(day)),
-        debates_source=(
+        uncorrected_debates_source=(
             Source(credit=CREDIT, url=DEBATES_PAGE, fetched_at=debates_fetched.fetched_at) if debates_fetched else None
         ),
+        papers_page=LOK_SABHA_HOME,
     )
 
 

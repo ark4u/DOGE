@@ -23,6 +23,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from datetime import time as clock_time
 from enum import StrEnum
 from functools import partial
 from pathlib import Path
@@ -314,15 +315,6 @@ class DayPaper:
     url: str
 
 
-@dataclass(frozen=True)
-class LiveVideo:
-    """A House's live video, at the address its sansad.in settings give, and when that
-    setting was last changed there."""
-
-    url: str
-    updated_at: datetime | None
-
-
 # The Lok Sabha's home page on sansad.in. Its page data carries the site's settings for
 # each House, among them the address of its live video (Sansad TV 1 for the Lok Sabha).
 LOK_SABHA_HOME = f"{SANSAD}/ls"
@@ -389,8 +381,8 @@ OFFICE_PAGE_FIELDS = frozenset(
 
 # The fields of the Lok Sabha home page's data that DOGE keeps: the settings of each
 # assembly sansad.in lists (both Houses, and the state assemblies), which name it, its
-# locale, its address and its live video. The page's other data, such as the Speaker's
-# profile, is not kept.
+# locale, its address, its live video and when that setting last changed. The page's
+# other data, such as the Speaker's profile, is not kept.
 HOME_PAGE_FIELDS = frozenset(
     {"props", "pageProps", "page", "buildId", "sansad", "id", "attributes", "assembly", "locale", "url"}
     | {"liveStreamingUrl", "updatedAt"}
@@ -500,9 +492,9 @@ class SourceClient:
         fetched = self._get_json("/api_ls/debate/uncorrected-debate-pdfs", params)
         return Fetched(fetched.url, fetched.fetched_at, _parse_uncorrected_debates(fetched.url, fetched.value))
 
-    def live_video(self) -> Fetched[LiveVideo]:
-        """The Lok Sabha's live video (Sansad TV 1), at the address sansad.in's own
-        settings give and its home page embeds."""
+    def live_video(self) -> Fetched[str]:
+        """The address of the Lok Sabha's live video (Sansad TV 1), as sansad.in's own
+        settings give it and its home page embeds it."""
         fetched = self._fetch(LOK_SABHA_HOME, partial(_cut_down_page, keep=HOME_PAGE_FIELDS))
         data = _page_data(fetched.value)
         if data is None:
@@ -887,6 +879,12 @@ def _debate_part(url: str, name: str) -> str:
     return f"{starts:%H:%M}-{ends:%H:%M}"
 
 
+def debate_hour(part: str) -> tuple[clock_time, clock_time]:
+    """An uncorrected debate's hour from its `part`: "12:00-13:00" → (12:00, 13:00)."""
+    starts, ends = part.split("-")
+    return clock_time.fromisoformat(starts), clock_time.fromisoformat(ends)
+
+
 def _unique(url: str, papers: list[DayPaper]) -> list[DayPaper]:
     """The papers, each once: a paper listed twice must be listed the same way."""
     found: dict[tuple[PaperKind, str], DayPaper] = {}
@@ -897,7 +895,7 @@ def _unique(url: str, papers: list[DayPaper]) -> list[DayPaper]:
     return list(found.values())
 
 
-def _parse_live_video(url: str, data: Any) -> LiveVideo:
+def _parse_live_video(url: str, data: Any) -> str:
     """The Lok Sabha's live video from the settings in its home page's data: the English
     entry for the Lok Sabha, as the page itself picks it."""
     match data:
@@ -915,14 +913,10 @@ def _parse_live_video(url: str, data: Any) -> LiveVideo:
     ]
     if len(found) != 1:
         raise ShapeChanged(url, f"the settings name the Lok Sabha (in English) {len(found)} times, not once")
-    link, updated = found[0].get("liveStreamingUrl"), found[0].get("updatedAt")
+    link = found[0].get("liveStreamingUrl")
     if not isinstance(link, str) or not _EMBED.fullmatch(link.strip()):
         raise ShapeChanged(url, f"the Lok Sabha's live video is not a YouTube embed: {link!r}")
-    try:
-        updated_at = datetime.fromisoformat(updated) if isinstance(updated, str) else None
-    except ValueError as e:
-        raise ShapeChanged(url, f"the Lok Sabha's settings have an updatedAt that is not a time: {updated!r}") from e
-    return LiveVideo(link.strip(), updated_at)
+    return link.strip()
 
 
 def _without_title(name: str) -> str:

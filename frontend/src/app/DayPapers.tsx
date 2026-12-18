@@ -1,12 +1,14 @@
 // A day's official papers and uncorrected debates, as links to the Secretariat's PDFs (ADR
 // 0004), each with the time it was first seen. Today and the Sitting page show the same.
-import type { DayPapers, Paper, PaperKind, Published } from "@/lib/api";
+import type { DayPapers, PaperKind, Published } from "@/lib/api";
 import { formatIstClock, formatIstTime } from "@/lib/dates";
 import { format, getMessages } from "@/lib/messages";
 import { SourceNote } from "./SourceNote";
 
-// The hours a Sitting usually runs, 11:00 to 18:00, shown on Today before their debates are out.
-const USUAL_HOURS = [11, 12, 13, 14, 15, 16, 17];
+// The hours a Sitting ordinarily runs, 11:00 to 18:00, unless the Speaker directs otherwise
+// (rule 12 of the Rules of Procedure and Conduct of Business in Lok Sabha). Today shows
+// them before their uncorrected debates are out.
+const USUAL_HOURS = ["11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00"];
 
 function paperName(kind: PaperKind, number: number | null): string {
   return format(getMessages().papers.kinds[kind], { number: number ?? "" });
@@ -20,13 +22,19 @@ function seenAt(file: Published): string {
     : format(m.papers.firstSeen, { time });
 }
 
+/** "11:00" → "12:00" */
+function hourAfter(start: string): string {
+  return `${String((Number(start.slice(0, 2)) + 1) % 24).padStart(2, "0")}${start.slice(2)}`;
+}
+
 /** The papers published so far as large link buttons, then, with `waiting`, those every
  * Sitting day has that are not published yet. */
-export function PaperButtons({ papers, waiting }: { papers: DayPapers; waiting: boolean }) {
+export function PaperButtons({ papers, waiting, label }: { papers: DayPapers; waiting: boolean; label: string }) {
   const m = getMessages();
+  const checked = papers.source;
   return (
-    <ul className="papers">
-      {papers.papers.map((paper: Paper) => (
+    <ul className="papers" aria-label={label}>
+      {papers.papers.map((paper) => (
         <li key={`${paper.kind}-${paper.number ?? ""}`}>
           <a className="btn" href={paper.url}>
             <span>
@@ -40,12 +48,12 @@ export function PaperButtons({ papers, waiting }: { papers: DayPapers; waiting: 
         </li>
       ))}
       {waiting &&
-        papers.source &&
+        checked &&
         papers.waiting.map((kind) => (
           <li key={kind} className="btn wait">
             <span>
               {paperName(kind, null)}
-              <small>{format(m.papers.waiting, { time: formatIstTime(papers.source!.fetched_at) })}</small>
+              <small>{format(m.papers.waiting, { time: formatIstTime(checked.fetched_at) })}</small>
             </span>
           </li>
         ))}
@@ -54,40 +62,35 @@ export function PaperButtons({ papers, waiting }: { papers: DayPapers; waiting: 
 }
 
 /** The hourly uncorrected debates as small buttons, each with the time it was first seen,
- * then the full day's. With `usualHours`, the hours of a usual Sitting not yet published are
- * shown greyed out. */
-export function DebateHours({ papers, usualHours }: { papers: DayPapers; usualHours: boolean }) {
+ * then the full day's. With `usualHours`, the hours a Sitting ordinarily runs that are not
+ * published yet are shown greyed out. */
+export function DebateHours({ papers, usualHours, label }: { papers: DayPapers; usualHours: boolean; label: string }) {
   const m = getMessages();
-  const published = new Map(papers.debates.map((debate) => [debate.starts, debate]));
-  const usual = usualHours ? USUAL_HOURS.map((h) => `${String(h).padStart(2, "0")}:00:00`) : [];
-  const starts = [...new Set([...usual, ...published.keys()])].sort();
+  const published = new Map(papers.uncorrected_debates.map((debate) => [debate.starts.slice(0, 5), debate]));
+  const starts = [...new Set([...(usualHours ? USUAL_HOURS : []), ...published.keys()])].sort();
+  const fullDay = papers.uncorrected_full_day;
   return (
-    <ul className="chips">
+    <ul className="chips" aria-label={label}>
       {starts.map((start) => {
         const debate = published.get(start);
         return debate ? (
           <li key={start}>
             <a className="chip" href={debate.url}>
-              {format(m.papers.hour, { starts: debate.starts.slice(0, 5), ends: debate.ends.slice(0, 5) })} ↗
+              {format(m.papers.hour, { starts: start, ends: debate.ends.slice(0, 5) })} ↗
               <small>{format(m.papers.seen, { time: formatIstClock(debate.first_seen_at, papers.date) })}</small>
             </a>
           </li>
         ) : (
           <li key={start} className="chip wait">
-            {format(m.papers.hourWaiting, {
-              starts: start.slice(0, 5),
-              ends: `${String((Number(start.slice(0, 2)) + 1) % 24).padStart(2, "0")}${start.slice(2, 5)}`,
-            })}
+            {format(m.papers.hourWaiting, { starts: start, ends: hourAfter(start) })}
           </li>
         );
       })}
-      {papers.full_day_debate && (
+      {fullDay && (
         <li>
-          <a className="chip" href={papers.full_day_debate.url}>
+          <a className="chip" href={fullDay.url}>
             {m.papers.fullDay} ↗
-            <small>
-              {format(m.papers.seen, { time: formatIstClock(papers.full_day_debate.first_seen_at, papers.date) })}
-            </small>
+            <small>{format(m.papers.seen, { time: formatIstClock(fullDay.first_seen_at, papers.date) })}</small>
           </a>
         </li>
       )}
@@ -95,13 +98,15 @@ export function DebateHours({ papers, usualHours }: { papers: DayPapers; usualHo
   );
 }
 
-/** Where the day's papers and debates were listed, and when they were last fetched. */
+/** Where the day's papers and uncorrected debates were listed, and when they were last fetched. */
 export function PaperSources({ papers }: { papers: DayPapers }) {
   const m = getMessages();
   return (
     <>
       {papers.source && <SourceNote source={papers.source} fetchedAt={m.source.papersFetchedAt} />}
-      {papers.debates_source && <SourceNote source={papers.debates_source} fetchedAt={m.source.uncorrectedFetchedAt} />}
+      {papers.uncorrected_debates_source && (
+        <SourceNote source={papers.uncorrected_debates_source} fetchedAt={m.source.uncorrectedFetchedAt} />
+      )}
     </>
   );
 }

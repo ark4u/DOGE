@@ -99,7 +99,7 @@ from doge.sansad import (
     profile_url,
 )
 from doge.slugs import slugify
-from doge.today import read_calendar
+from doge.today import classify, read_calendar
 
 # Named, not __name__, so `python -m doge.loader` logs as doge.loader too.
 log = logging.getLogger("doge.loader")
@@ -834,34 +834,40 @@ def load_papers(engine: Engine, client: SourceClient) -> int:
     """
     day = today_in_india(client.clock)
     with engine.connect() as connection:
-        sitting_days = read_calendar(connection).days
-    if not sitting_days:
+        calendar = read_calendar(connection)
+    if not calendar.sitting_days:
         log.warning("No Sitting days are loaded, so no papers are: run the sessions step first")
         return 0
-    recent = sorted(d for d in sitting_days if day - PAPERS_LOOK_BACK <= d <= day)
-    coming = sorted(d for d in sitting_days if d > day)[:1]
+    # The House can sit on a day its calendar does not list; such a day has papers too.
+    days = {**calendar.sitting_days, **calendar.sittings}
+    recent = sorted(d for d in days if day - PAPERS_LOOK_BACK <= d <= day)
+    coming = classify(day, calendar).next_sitting_day
+    watched = [*recent, *([coming.date] if coming else [])]
     answers = [
-        *((d, day_papers_source(d), client.day_papers(d)) for d in [*recent, *coming]),
-        *((d, uncorrected_debates_source(d), client.uncorrected_debates(sitting_days[d], d)) for d in recent),
+        *(_Papers(d, day_papers_source(d), CALENDAR_PAPERS, client.day_papers(d)) for d in watched),
+        *(
+            _Papers(d, uncorrected_debates_source(d), UNCORRECTED_DEBATES, client.uncorrected_debates(days[d], d))
+            for d in recent
+        ),
     ]
 
     seen = 0
     with engine.begin() as connection:
         known = {
             (row.date, row.kind, row.part): row
-            for row in connection.execute(select(day_paper).where(day_paper.c.date.in_([*recent, *coming])))
+            for row in connection.execute(select(day_paper).where(day_paper.c.date.in_(watched)))
         }
-        for d, source, fetched in answers:
-            kinds = {PaperKind.UNCORRECTED_DEBATE} if source.startswith("uncorrected") else set(PaperKind) - {
-                PaperKind.UNCORRECTED_DEBATE
-            }
-            listed = {(d, paper.kind, paper.part): paper for paper in fetched.value}
+        for answer in answers:
+            fetched = answer.fetched
+            listed = {(answer.day, paper.kind, paper.part): paper for paper in fetched.value}
             seen += len(listed.keys() - known.keys())
-            _report_paper_changes(d, listed, [row for key, row in known.items() if key[0] == d and key[1] in kinds])
+            _report_paper_changes(
+                answer.day, listed, [row for (d, kind, _), row in known.items() if d == answer.day and kind in answer.kinds]
+            )
             if listed:
                 statement = upsert(day_paper).values(
                     [
-                        {"date": d, "kind": p.kind, "part": p.part, "url": p.url, "first_seen_at": fetched.fetched_at}
+                        {"date": answer.day, "kind": p.kind, "part": p.part, "url": p.url, "first_seen_at": fetched.fetched_at}
                         for p in listed.values()
                     ]
                 )
@@ -872,8 +878,24 @@ def load_papers(engine: Engine, client: SourceClient) -> int:
                         where=day_paper.c.url != statement.excluded.url,
                     )
                 )
-            _record_source(connection, source, fetched.url, fetched.fetched_at)
+            _record_source(connection, answer.source, fetched.url, fetched.fetched_at)
     return seen
+
+
+# The kinds of paper each answer lists: a day's calendar of papers, or its list of uncorrected debates.
+CALENDAR_PAPERS = frozenset(PaperKind) - {PaperKind.UNCORRECTED_DEBATE}
+UNCORRECTED_DEBATES = frozenset({PaperKind.UNCORRECTED_DEBATE})
+
+
+@dataclass(frozen=True)
+class _Papers:
+    """One answer the papers step read: the day it is for, its record_source row, and the
+    kinds of paper it lists."""
+
+    day: date
+    source: str
+    kinds: frozenset[PaperKind]
+    fetched: Fetched[list[DayPaper]]
 
 
 def _report_paper_changes(
@@ -900,9 +922,9 @@ def load_live_video(engine: Engine, client: SourceClient) -> int:
     fetched = client.live_video()
     with engine.begin() as connection:
         before = connection.execute(select(live_video.c.url).where(live_video.c.house == House.LOK_SABHA)).scalar()
-        if before is not None and before != fetched.value.url:
-            log.info("The Lok Sabha's live video moved from %s to %s", before, fetched.value.url)
-        row = {"house": House.LOK_SABHA, "url": fetched.value.url, "updated_at": fetched.value.updated_at}
+        if before is not None and before != fetched.value:
+            log.info("The Lok Sabha's live video moved from %s to %s", before, fetched.value)
+        row = {"house": House.LOK_SABHA, "url": fetched.value}
         connection.execute(upsert(live_video).values(row).on_conflict_do_update(index_elements=["house"], set_=row))
         _record_source(connection, LIVE_VIDEO, fetched.url, fetched.fetched_at)
     return 1
@@ -1013,7 +1035,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.sitting_days_only:
         day = today_in_india(clock)
         with engine.connect() as connection:
-            if day not in read_calendar(connection).days:
+            if day not in read_calendar(connection).sitting_days:
                 print(f"{day} is not a Sitting day by the loaded calendar, so nothing was loaded.")
                 return
     transport: Transport = (

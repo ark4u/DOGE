@@ -270,14 +270,13 @@ day_paper = Table(
     ),
 )
 
-# A House's live video, at the address sansad.in's own settings give for it, and when
-# sansad.in last changed that setting. Its source is record_source's LIVE_VIDEO row.
+# A House's live video, at the address sansad.in's own settings give for it. Its source
+# is record_source's LIVE_VIDEO row.
 live_video = Table(
     "live_video",
     metadata,
     Column("house", Text, primary_key=True),
     Column("url", Text, nullable=False),
-    Column("updated_at", DateTime(timezone=True)),
 )
 
 # Our own copies of official Member photos, by the address they came from (ADR 0004).

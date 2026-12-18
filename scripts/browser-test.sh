@@ -40,7 +40,7 @@ replays+=(--replay /fixtures/lok-sabha-home-2026-12-19.json)
 # Session is the default day, 18 Dec 2026. The Sitting day comes last: it reads the papers
 # of 21 Dec again, and its test shows when they were last read.
 states=(
-  "no-sitting 2026-12-02T09:00:00+05:30"   # Session 8: the House did not sit that day
+  "no-sitting 2025-02-02T10:00:00+05:30"   # a Sunday in the Budget Session 2025
   "recess 2025-03-07T10:00:00+05:30"       # the Budget Session 2025's Recess
   "sitting-day 2026-12-21T11:30:00+05:30"  # Session 9's first Sitting day
 )
@@ -49,8 +49,11 @@ for state in "${states[@]}"; do tags+=("${state%% *}"); done
 
 compose up --detach --build --wait
 load_at "$DOGE_FIXED_NOW" sessions members offices attendance video "${replays[@]}"
-# The day papers each state's day would have seen, read at that day's time.
-load_at "$DOGE_FIXED_NOW" papers --replay /fixtures/day-papers-2026-12-19.json
+# The day papers each state's day would have seen, read at that day's time; and, for the
+# Sitting page's test, those of 1 Dec 2026, read the next morning.
+for now in "$DOGE_FIXED_NOW" 2026-12-02T09:00:00+05:30; do
+  load_at "$now" papers --replay /fixtures/day-papers-2026-12-19.json
+done
 for state in "${states[@]}"; do
   load_at "${state#* }" papers --replay /fixtures/day-papers-2026-12-19.json
 done

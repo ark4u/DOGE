@@ -41,12 +41,12 @@ LOADED = at("2026-12-18 09:00")
 CALENDAR_SOURCE = {"credit": CREDIT, "url": CALENDAR_URL, "fetched_at": "2026-12-18T09:00:00+05:30"}
 
 
-def site(engine: Engine, *edited: SavedResponse) -> Site:
+def calendar_loaded(engine: Engine, *edited: SavedResponse) -> Site:
     """The saved calendar and debate dates loaded at LOADED, with the saved papers and
     home page to answer later steps; edited copies of saved answers go in front."""
-    site = Site(engine, *edited, *saved_sessions(), *saved_papers(), saved(HOME))
-    load_sessions(engine, site.client(LOADED))
-    return site
+    loaded = Site(engine, *edited, *saved_sessions(), *saved_papers(), saved(HOME))
+    load_sessions(engine, loaded.client(LOADED))
+    return loaded
 
 
 def nothing_seen(day: str, fetched_at: str | None, debates_fetched_at: str | None = None) -> dict[str, Any]:
@@ -55,12 +55,13 @@ def nothing_seen(day: str, fetched_at: str | None, debates_fetched_at: str | Non
         "date": day,
         "papers": [],
         "waiting": ["list_of_business", "bulletin_1", "bulletin_2"],
-        "debates": [],
-        "full_day_debate": None,
+        "uncorrected_debates": [],
+        "uncorrected_full_day": None,
         "source": {"credit": CREDIT, "url": day_papers_url(day), "fetched_at": fetched_at} if fetched_at else None,
-        "debates_source": (
+        "uncorrected_debates_source": (
             {"credit": CREDIT, "url": DEBATES_PAGE, "fetched_at": debates_fetched_at} if debates_fetched_at else None
         ),
+        "papers_page": "https://sansad.in/ls",
     }
 
 
@@ -71,9 +72,9 @@ def seen(url: str, at: str, **fields: Any) -> dict[str, Any]:
 def test_on_a_sitting_day_shows_the_live_video_and_the_papers_and_debates_seen_so_far(engine: Engine) -> None:
     # 21 Dec 2026, the first Sitting day of Session 9. On 19 Dec its calendar of papers
     # listed none of the day's papers yet, and it had no uncorrected debates.
-    s = site(engine)
-    load_live_video(engine, s.client(LOADED))
-    load_papers(engine, s.client(at("2026-12-21 09:15")))
+    site = calendar_loaded(engine)
+    load_live_video(engine, site.client(LOADED))
+    load_papers(engine, site.client(at("2026-12-21 09:15")))
 
     # By 12:20 the List of Business, Bulletin Part II and the first hour's debate are out.
     papers = saved_answer(day_papers_url("2026-12-21"))
@@ -83,10 +84,10 @@ def test_on_a_sitting_day_shows_the_live_video_and_the_papers_and_debates_seen_s
     papers.body["bulletin2Url"] = {"url": "https://sansad.in/getFile/dms/fetch/b2?source=dsp2", "date": "21/12/2026"}
     debates = saved_answer(uncorrected_debates_url(9, "2026-12-21"))
     debates.body[:] = [{"fileName": "11:00AM to 12:00PM", "fileType": "pdf", "fileUrl": "https://sansad.in/getFile/dms/fetch/h11"}]
-    s.transport.saved = [papers, debates, *s.transport.saved]
-    load_papers(engine, s.client(at("2026-12-21 12:20")))
+    site.transport.saved = [papers, debates, *site.transport.saved]
+    load_papers(engine, site.client(at("2026-12-21 12:20")))
 
-    assert s.get("/today", at("2026-12-21 12:30")) == {
+    assert site.get("/today", at("2026-12-21 12:30")) == {
         "date": "2026-12-21",
         "state": "sitting_day",
         "session": 9,
@@ -102,12 +103,17 @@ def test_on_a_sitting_day_shows_the_live_video_and_the_papers_and_debates_seen_s
                      kind="bulletin_2", number=None),
             ],  # fmt: skip
             "waiting": ["bulletin_1"],
-            "debates": [
+            "uncorrected_debates": [
                 seen("https://sansad.in/getFile/dms/fetch/h11", "2026-12-21T12:20:00+05:30", starts="11:00:00", ends="12:00:00")
             ],
-            "full_day_debate": None,
+            "uncorrected_full_day": None,
             "source": {"credit": CREDIT, "url": day_papers_url("2026-12-21"), "fetched_at": "2026-12-21T12:20:00+05:30"},
-            "debates_source": {"credit": CREDIT, "url": DEBATES_PAGE, "fetched_at": "2026-12-21T12:20:00+05:30"},
+            "uncorrected_debates_source": {
+                "credit": CREDIT,
+                "url": DEBATES_PAGE,
+                "fetched_at": "2026-12-21T12:20:00+05:30",
+            },
+            "papers_page": "https://sansad.in/ls",
         },
         # Read from sansad.in's own settings, not written here.
         "live_video": {
@@ -126,9 +132,9 @@ def test_on_a_sitting_day_shows_the_live_video_and_the_papers_and_debates_seen_s
 
 
 def test_a_day_within_a_sitting_period_without_a_sitting_names_the_next_one(engine: Engine) -> None:
-    s = site(engine)
+    site = calendar_loaded(engine)
 
-    today = s.get("/today", at("2026-12-26 10:00"))
+    today = site.get("/today", at("2026-12-26 10:00"))
 
     # Session 9 sits 21-24 and 28-30 Dec: 26 Dec is a Saturday within its Sitting period.
     assert today == {
@@ -152,16 +158,18 @@ def test_a_day_within_a_sitting_period_without_a_sitting_names_the_next_one(engi
     }
 
 
-def test_a_sitting_day_the_house_did_not_sit_on_is_a_day_without_a_sitting(engine: Engine) -> None:
-    # Session 8's calendar lists 2 Dec 2026, but the House did not sit that day, by its
-    # debates. Looking back from then, with the papers as they were read that morning:
-    s = site(engine)
-    load_papers(engine, s.client(at("2026-12-02 09:00")))
+def test_today_goes_by_the_calendar_even_on_a_sitting_day_the_house_turned_out_not_to_sit(engine: Engine) -> None:
+    # Session 8's calendar lists 2 Dec 2026, the 22nd of its 23 days. The House did not
+    # sit that day: Bulletin Part II of 1 Dec said so, and no List of Business or Bulletin Part I
+    # came out.
+    site = calendar_loaded(engine)
+    load_papers(engine, site.client(at("2026-12-02 09:00")))
 
-    today = s.get("/today", at("2026-12-02 09:00"))
+    today = site.get("/today", at("2026-12-02 09:00"))
 
-    assert today["state"] == "no_sitting"
-    assert today["sitting_period"] == {"number": 2, "first_date": "2026-11-30", "last_date": "2026-12-03"}
+    assert (today["state"], today["session"], today["sitting_day"]) == ("sitting_day", 8, {"number": 22, "of": 23})
+    assert [p["kind"] for p in today["papers"]["papers"]] == ["bulletin_2"]
+    assert today["papers"]["waiting"] == ["list_of_business", "bulletin_1"]
     next_sitting = today["next_sitting"]
     assert (next_sitting["date"], next_sitting["days_away"]) == ("2026-12-03", 1)
     assert [p["kind"] for p in next_sitting["papers"]["papers"]] == ["list_of_business", "bulletin_1", "bulletin_2"]
@@ -171,15 +179,14 @@ def test_a_sitting_day_the_house_did_not_sit_on_is_a_day_without_a_sitting(engin
         kind="list_of_business",
         number=None,
     )
-    assert next_sitting["papers"]["waiting"] == []
 
 
 def test_in_a_recess_names_the_first_sitting_after_it_with_its_papers(engine: Engine) -> None:
     # The Budget Session 2025 broke for a Recess between 13 Feb and 10 Mar 2025.
-    s = site(engine)
-    load_papers(engine, s.client(at("2025-03-07 10:00")))
+    site = calendar_loaded(engine)
+    load_papers(engine, site.client(at("2025-03-07 10:00")))
 
-    today = s.get("/today", at("2025-03-07 10:00"))
+    today = site.get("/today", at("2025-03-07 10:00"))
 
     assert {key: today[key] for key in ("state", "session", "sitting_period", "recess", "papers")} == {
         "state": "recess",
@@ -195,10 +202,10 @@ def test_in_a_recess_names_the_first_sitting_after_it_with_its_papers(engine: En
 
 
 def test_outside_any_session_names_the_next_session_once_announced(engine: Engine) -> None:
-    s = site(engine)
-    load_papers(engine, s.client(LOADED))
+    site = calendar_loaded(engine)
+    load_papers(engine, site.client(LOADED))
 
-    today = s.get("/today", LOADED)
+    today = site.get("/today", LOADED)
 
     # Session 8 ended on 3 Dec 2026; Session 9 is announced for 21-30 Dec.
     assert today == {
@@ -221,15 +228,15 @@ def test_outside_any_session_names_the_next_session_once_announced(engine: Engin
     }
 
     # After Session 9, no later Session is announced yet.
-    after = s.get("/today", at("2026-12-31 08:00"))
+    after = site.get("/today", at("2026-12-31 08:00"))
     assert (after["state"], after["next_sitting"], after["next_session"]) == ("outside_session", None, None)
 
 
 def test_the_sitting_page_lists_the_same_papers_and_debates(engine: Engine) -> None:
-    s = site(engine)
-    load_papers(engine, s.client(at("2026-12-02 09:00")))
+    site = calendar_loaded(engine)
+    load_papers(engine, site.client(at("2026-12-02 09:00")))
 
-    sitting = s.get("/sittings/2026-12-01", LOADED)
+    sitting = site.get("/sittings/2026-12-01", LOADED)
     papers = sitting["papers"]
 
     assert [(p["kind"], p["number"]) for p in papers["papers"]] == [
@@ -239,12 +246,12 @@ def test_the_sitting_page_lists_the_same_papers_and_debates(engine: Engine) -> N
         ("bulletin_1", None),
         ("bulletin_2", None),
     ]
-    assert [(d["starts"], d["ends"]) for d in papers["debates"]] == [
+    assert [(d["starts"], d["ends"]) for d in papers["uncorrected_debates"]] == [
         ("11:00:00", "12:00:00"), ("12:00:00", "13:00:00"), ("13:00:00", "14:00:00"), ("14:00:00", "15:00:00"),
         ("15:00:00", "16:00:00"), ("16:00:00", "17:00:00"), ("17:00:00", "18:00:00"), ("18:00:00", "19:00:00"),
         ("19:00:00", "20:00:00"),
     ]  # fmt: skip
-    assert papers["full_day_debate"] == seen(
+    assert papers["uncorrected_full_day"] == seen(
         "https://sansad.in/getFile/dms/fetch/6661ce17-849a-4ba1-981f-e8c70917958a?source=dsp2",
         "2026-12-02T09:00:00+05:30",
     )
@@ -259,8 +266,8 @@ def test_the_sitting_page_lists_the_same_papers_and_debates(engine: Engine) -> N
 def test_a_paper_keeps_its_first_seen_time_when_its_file_is_replaced_or_no_longer_listed(
     engine: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    s = site(engine)
-    load_papers(engine, s.client(at("2026-12-02 09:00")))
+    site = calendar_loaded(engine)
+    load_papers(engine, site.client(at("2026-12-02 09:00")))
 
     # That evening the revised List of Business of 1 Dec has a new file, and its
     # supplementary list and the 11:00 hour's debate are no longer listed.
@@ -269,11 +276,11 @@ def test_a_paper_keeps_its_first_seen_time_when_its_file_is_replaced_or_no_longe
     del papers.body["listOfBusinessUrls"][2]
     debates = saved_answer(uncorrected_debates_url(8, "2026-12-01"))
     del debates.body[1]
-    s.transport.saved = [papers, debates, *s.transport.saved]
+    site.transport.saved = [papers, debates, *site.transport.saved]
     with caplog.at_level(logging.INFO, logger="doge.loader"):
-        load_papers(engine, s.client(at("2026-12-02 18:00")))
+        load_papers(engine, site.client(at("2026-12-02 18:00")))
 
-    listed = s.get("/sittings/2026-12-01", LOADED)["papers"]
+    listed = site.get("/sittings/2026-12-01", LOADED)["papers"]
     revised = listed["papers"][1]
     assert revised == {
         "url": "https://sansad.in/getFile/dms/fetch/revised-again",
@@ -283,7 +290,7 @@ def test_a_paper_keeps_its_first_seen_time_when_its_file_is_replaced_or_no_longe
         "number": None,
     }
     assert [p["kind"] for p in listed["papers"]].count("supplementary_list_of_business") == 1
-    assert listed["debates"][0]["starts"] == "11:00:00"
+    assert listed["uncorrected_debates"][0]["starts"] == "11:00:00"
     assert listed["source"]["fetched_at"] == "2026-12-02T18:00:00+05:30"
     assert [m for m in caplog.messages if "2026-12-01" in m] == [
         "The revised_list_of_business of 2026-12-01 was replaced: "
@@ -308,52 +315,52 @@ def test_a_paper_keeps_its_first_seen_time_when_its_file_is_replaced_or_no_longe
 def test_a_changed_calendar_of_papers_fails_loudly_and_keeps_the_papers_already_loaded(
     engine: Engine, edit: Any, reason: str
 ) -> None:
-    s = site(engine)
-    load_papers(engine, s.client(at("2026-12-02 09:00")))
+    site = calendar_loaded(engine)
+    load_papers(engine, site.client(at("2026-12-02 09:00")))
 
     changed = saved_answer(day_papers_url("2026-12-01"))
     edit(changed.body)
-    s.transport.saved = [changed, *s.transport.saved]
+    site.transport.saved = [changed, *site.transport.saved]
     with pytest.raises(ShapeChanged, match=reason):
-        load_papers(engine, s.client(at("2026-12-02 09:15")))
+        load_papers(engine, site.client(at("2026-12-02 09:15")))
 
-    papers = s.get("/sittings/2026-12-01", LOADED)["papers"]
+    papers = site.get("/sittings/2026-12-01", LOADED)["papers"]
     assert len(papers["papers"]) == 5
     assert papers["source"]["fetched_at"] == "2026-12-02T09:00:00+05:30"
 
 
 def test_an_uncorrected_debate_named_neither_by_hour_nor_full_day_fails_loudly(engine: Engine) -> None:
-    s = site(engine)
+    site = calendar_loaded(engine)
     changed = saved_answer(uncorrected_debates_url(8, "2026-12-01"))
     changed.body[1]["fileName"] = "Morning"
-    s.transport.saved = [changed, *s.transport.saved]
+    site.transport.saved = [changed, *site.transport.saved]
 
     with pytest.raises(ShapeChanged, match="neither 'Full Day' nor an hour"):
-        load_papers(engine, s.client(at("2026-12-02 09:00")))
+        load_papers(engine, site.client(at("2026-12-02 09:00")))
 
-    assert s.get("/sittings/2026-12-01", LOADED)["papers"] == nothing_seen("2026-12-01", None)
+    assert site.get("/sittings/2026-12-01", LOADED)["papers"] == nothing_seen("2026-12-01", None)
 
 
 def test_a_live_video_that_is_not_a_youtube_embed_fails_loudly_and_keeps_the_one_loaded(engine: Engine) -> None:
-    s = site(engine)
-    load_live_video(engine, s.client(LOADED))
+    site = calendar_loaded(engine)
+    load_live_video(engine, site.client(LOADED))
 
     home = saved(HOME)
     assert home.content is not None
     changed = SavedResponse(
         home.url, home.fetched_at, home.status, content=home.content.replace(SANSAD_TV_1.encode(), b"https://example.com/live")
     )
-    s.transport.saved = [changed, *s.transport.saved]
+    site.transport.saved = [changed, *site.transport.saved]
     with pytest.raises(ShapeChanged, match="not a YouTube embed: 'https://example.com/live'"):
-        load_live_video(engine, s.client(at("2026-12-19 06:00")))
+        load_live_video(engine, site.client(at("2026-12-19 06:00")))
 
-    assert s.get("/today", at("2026-12-21 11:00"))["live_video"]["url"] == SANSAD_TV_1
+    assert site.get("/today", at("2026-12-21 11:00"))["live_video"]["url"] == SANSAD_TV_1
 
 
 def test_the_frequent_refresh_loads_papers_only_on_sitting_days(
     engine: Engine, database_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    s = site(engine)
+    site = calendar_loaded(engine)
     monkeypatch.setenv("DATABASE_URL", database_url)
     replay = ["--replay", str(FIXTURES / PAPERS)]
 
@@ -364,12 +371,12 @@ def test_the_frequent_refresh_loads_papers_only_on_sitting_days(
     monkeypatch.setenv("DOGE_FIXED_NOW", "2026-12-21T09:15:00+05:30")
     loader.main(["--sitting-days-only", "papers", *replay])
     assert capsys.readouterr().out == "Loaded 0 day papers and uncorrected debates seen for the first time.\n"
-    papers = s.get("/today", at("2026-12-21 09:30"))["papers"]
+    papers = site.get("/today", at("2026-12-21 09:30"))["papers"]
     assert papers == nothing_seen("2026-12-21", "2026-12-21T09:15:00+05:30", "2026-12-21T09:15:00+05:30")
 
 
 def test_loading_again_replaces_the_calendar_and_its_date(engine: Engine) -> None:
-    s = site(engine)
+    site = calendar_loaded(engine)
 
     # The second fetch finds Session 9 cut to its first four Sittings.
     changed = saved(CALENDAR)
@@ -377,38 +384,38 @@ def test_loading_again_replaces_the_calendar_and_its_date(engine: Engine) -> Non
     session_9["dates"] = ["21/12/2026", "22/12/2026", "23/12/2026", "24/12/2026"]
     debates = saved("debate-dates-session-9-2026-12-18.json")
     debates.body[:] = ["2026-12-24", "2026-12-23", "2026-12-22", "2026-12-21"]
-    s.transport.saved = [changed, debates, *saved_sessions()]
-    load_sessions(engine, s.client(at("2026-12-26 06:00")))
+    site.transport.saved = [changed, debates, *saved_sessions()]
+    load_sessions(engine, site.client(at("2026-12-26 06:00")))
 
-    today = s.get("/today", at("2026-12-26 06:00"))
+    today = site.get("/today", at("2026-12-26 06:00"))
     assert (today["state"], today["next_sitting"]) == ("outside_session", None)
     assert today["source"]["fetched_at"] == "2026-12-26T06:00:00+05:30"
 
 
 def test_a_changed_answer_fails_loudly_and_keeps_the_calendar_already_loaded(engine: Engine) -> None:
-    s = site(engine)
+    site = calendar_loaded(engine)
 
     # sansad.in renames a field the loader relies on.
     changed = saved(CALENDAR)
     for lok_sabha in changed.body:
         for session in lok_sabha["sessions"]:
             session["sittingDates"] = session.pop("dates")
-    s.transport.saved = [changed, *saved_sessions()]
+    site.transport.saved = [changed, *saved_sessions()]
     with pytest.raises(ShapeChanged, match="no sessionNo, sessionPeriod or dates list"):
-        load_sessions(engine, s.client(at("2026-12-19 09:00")))
+        load_sessions(engine, site.client(at("2026-12-19 09:00")))
 
-    today = s.get("/today", at("2026-12-19 09:00"))
+    today = site.get("/today", at("2026-12-19 09:00"))
     assert today["next_sitting"]["date"] == "2026-12-21"
     assert today["source"]["fetched_at"] == "2026-12-18T09:00:00+05:30"
 
 
 def test_an_answer_without_the_18th_lok_sabha_fails_loudly_and_keeps_the_calendar(engine: Engine) -> None:
-    s = site(engine)
+    site = calendar_loaded(engine)
 
     changed = saved(CALENDAR)
     changed.body[:] = [lok_sabha for lok_sabha in changed.body if lok_sabha["loksabha"] != 18]
-    s.transport.saved = [changed, *saved_sessions()]
+    site.transport.saved = [changed, *saved_sessions()]
     with pytest.raises(ShapeChanged, match="no 18th Lok Sabha"):
-        load_sessions(engine, s.client(at("2026-12-19 09:00")))
+        load_sessions(engine, site.client(at("2026-12-19 09:00")))
 
-    assert s.get("/today", at("2026-12-19 09:00"))["next_sitting"]["date"] == "2026-12-21"
+    assert site.get("/today", at("2026-12-19 09:00"))["next_sitting"]["date"] == "2026-12-21"

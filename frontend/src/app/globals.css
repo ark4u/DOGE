@@ -15,6 +15,15 @@
   --link: #0b6464;
   --warn-bg: #fff8e1;
   --warn-ink: #6a5200;
+  /* Sansad TV 1 before it is tapped: a dark screen with a light play button. */
+  --screen: #1b2a3a;
+  --screen-edge: #2e4057;
+  --on-screen: #fff;
+  /* An hour's uncorrected debate, and anything not published yet. */
+  --chip: #e6f2f2;
+  --chip-ink: #0b5555;
+  --waiting: #f2f3f6;
+  --waiting-ink: #7d8596;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", sans-serif;
 }
 
@@ -229,8 +238,8 @@ main {
   margin-top: 18px;
   aspect-ratio: 16 / 9;
   border-radius: 18px;
-  background: linear-gradient(135deg, #1b2a3a, #2e4057);
-  color: #fff;
+  background: linear-gradient(135deg, var(--screen), var(--screen-edge));
+  color: var(--on-screen);
   font-size: 15px;
   font-weight: 650;
   overflow: hidden;
@@ -253,8 +262,8 @@ main {
   width: 54px;
   height: 54px;
   border-radius: 50%;
-  background: #fff;
-  color: #1b2a3a;
+  background: var(--on-screen);
+  color: var(--screen);
   font-size: 20px;
 }
 
@@ -298,8 +307,8 @@ main {
 
 .btn.wait {
   border-style: dashed;
-  background: #f4f5f8;
-  color: #7d8596;
+  background: var(--waiting);
+  color: var(--waiting-ink);
 }
 
 /* Uncorrected debates: one small button per hour; an hour not yet published is greyed out. */
@@ -316,8 +325,8 @@ main {
   display: block;
   padding: 8px 12px;
   border-radius: 14px;
-  background: #e6f2f2;
-  color: #0b5555;
+  background: var(--chip);
+  color: var(--chip-ink);
   font-size: 14px;
   font-weight: 600;
 }
@@ -329,8 +338,8 @@ main {
 }
 
 .chip.wait {
-  background: #f1f2f5;
-  color: #8a92a3;
+  background: var(--waiting);
+  color: var(--waiting-ink);
   font-weight: 500;
 }
 

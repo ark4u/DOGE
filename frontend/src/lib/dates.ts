@@ -66,6 +66,7 @@ const istClock = new Intl.DateTimeFormat(m.locale, {
   timeZone: "Asia/Kolkata",
 });
 
+// The IST date of a time, written YYYY-MM-DD as the API writes dates (en-CA's own format).
 const istDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
 
 const istDayAndClock = new Intl.DateTimeFormat(m.locale, {
@@ -78,10 +79,11 @@ const istDayAndClock = new Intl.DateTimeFormat(m.locale, {
 });
 
 /** A time, short, beside something of the day `isoDate`: ("2026-12-21T12:20:00+05:30",
- * "2026-12-21") → "12:20"; on another day, "22 Dec, 09:15". */
+ * "2026-12-21") → "12:20 IST"; on another day, "22 Dec, 09:15 IST". */
 export function formatIstClock(isoTime: string, isoDate: string): string {
   const time = new Date(isoTime);
-  return istDay.format(time) === isoDate ? istClock.format(time) : istDayAndClock.format(time);
+  const short = istDay.format(time) === isoDate ? istClock.format(time) : istDayAndClock.format(time);
+  return format(m.time.ist, { time: short });
 }
 
 /** "2026-12-18T09:00:00+05:30" → "18 Dec 2026, 09:00 IST" */

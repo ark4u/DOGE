@@ -36,7 +36,7 @@ export default async function TodayPage() {
 
       <SourceNote source={today.source} />
       {today.papers && <PaperSources papers={today.papers} />}
-      {today.next_sitting && <PaperSources papers={today.next_sitting.papers} />}
+      {today.state !== "sitting_day" && today.next_sitting && <PaperSources papers={today.next_sitting.papers} />}
       {today.live_video && <SourceNote source={today.live_video.source} fetchedAt={m.source.videoFetchedAt} />}
     </>
   );
@@ -89,14 +89,18 @@ function SittingDay({ today }: { today: Today }) {
       )}
 
       <p className="question">{m.today.plannedQuestion}</p>
-      {papers?.source ? <PaperButtons papers={papers} waiting /> : <p className="sub">{m.today.notChecked}</p>}
+      {papers?.source ? (
+        <PaperButtons papers={papers} waiting label={m.today.plannedQuestion} />
+      ) : (
+        <p className="sub">{m.today.notChecked}</p>
+      )}
 
       {/* #12 adds "What will Ministers be asked?" here. */}
 
       <p className="question">{m.today.saidQuestion}</p>
-      {papers?.debates_source ? (
+      {papers?.uncorrected_debates_source ? (
         <>
-          <DebateHours papers={papers} usualHours />
+          <DebateHours papers={papers} usualHours label={m.today.saidQuestion} />
           <p className="note">{m.today.saidNote}</p>
         </>
       ) : (
@@ -143,7 +147,7 @@ function NextSitting({ today }: { today: Today }) {
           {!next.papers.source ? (
             <p className="sub">{m.today.notChecked}</p>
           ) : next.papers.papers.length ? (
-            <PaperButtons papers={next.papers} waiting={false} />
+            <PaperButtons papers={next.papers} waiting={false} label={m.today.knownQuestion} />
           ) : (
             <p className="sub">{format(m.today.nothingYet, { time: formatIstTime(next.papers.source.fetched_at) })}</p>
           )}

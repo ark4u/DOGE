@@ -21,11 +21,13 @@ export type DayPapers = {
   papers: Paper[];
   // Of the List of Business and the Bulletins Part I and II, those not seen yet.
   waiting: PaperKind[];
-  debates: DebateHour[];
-  full_day_debate: Published | null;
+  uncorrected_debates: DebateHour[];
+  uncorrected_full_day: Published | null;
   // The day's calendar of papers and list of uncorrected debates, as last fetched; null until first read.
   source: Source | null;
-  debates_source: Source | null;
+  uncorrected_debates_source: Source | null;
+  // sansad.in's own page whose calendar lists each day's papers, for a day not read here.
+  papers_page: string;
 };
 // Sansad TV 1, at the address sansad.in's own settings give.
 export type LiveVideo = { url: string; source: Source };

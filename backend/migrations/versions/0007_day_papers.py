@@ -33,7 +33,6 @@ def upgrade() -> None:
         "live_video",
         sa.Column("house", sa.Text, primary_key=True),
         sa.Column("url", sa.Text, nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True)),
     )
 
 

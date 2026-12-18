@@ -11,9 +11,6 @@ import { Formatted } from "../../Formatted";
 import { SittingAttendance } from "../../SittingAttendance";
 import { SourceNote } from "../../SourceNote";
 
-// sansad.in's Lok Sabha home page, whose calendar lists each day's papers.
-const SANSAD_PAPERS = "https://sansad.in/ls";
-
 export default async function SittingPage({ params }: PageProps<"/sittings/[date]">) {
   const m = getMessages();
   const sitting = await findSitting((await params).date);
@@ -41,23 +38,23 @@ export default async function SittingPage({ params }: PageProps<"/sittings/[date
 
       <h2 className="section-title">{m.papers.title}</h2>
       {papers.source ? (
-        <PaperButtons papers={papers} waiting />
+        <PaperButtons papers={papers} waiting label={m.papers.title} />
       ) : (
         <p className="sub">
           <Formatted
             message={m.papers.notCollected}
-            values={{ calendar: <a href={SANSAD_PAPERS}>{m.papers.calendar}</a> }}
+            values={{ calendar: <a href={papers.papers_page}>{m.papers.calendar}</a> }}
           />
         </p>
       )}
-      {papers.debates_source && (
+      {papers.uncorrected_debates_source && (
         <>
           <h2 className="section-title">{m.papers.debatesTitle}</h2>
-          {papers.debates.length || papers.full_day_debate ? (
-            <DebateHours papers={papers} usualHours={false} />
+          {papers.uncorrected_debates.length || papers.uncorrected_full_day ? (
+            <DebateHours papers={papers} usualHours={false} label={m.papers.debatesTitle} />
           ) : (
             <p className="sub">
-              {format(m.papers.noDebates, { time: formatIstTime(papers.debates_source.fetched_at) })}
+              {format(m.papers.noDebates, { time: formatIstTime(papers.uncorrected_debates_source.fetched_at) })}
             </p>
           )}
         </>

@@ -238,10 +238,11 @@ def test_a_sitting_shows_its_date_session_and_sitting_period(engine: Engine) -> 
             "date": "2025-03-10",
             "papers": [],
             "waiting": ["list_of_business", "bulletin_1", "bulletin_2"],
-            "debates": [],
-            "full_day_debate": None,
+            "uncorrected_debates": [],
+            "uncorrected_full_day": None,
             "source": None,
-            "debates_source": None,
+            "uncorrected_debates_source": None,
+            "papers_page": "https://sansad.in/ls",
         },
     }
 
