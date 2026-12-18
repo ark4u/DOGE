@@ -1,6 +1,6 @@
 # DOGE
 
-Indian Parliament tracker: past Sessions, sitting Members, and what is happening while a Session is underway. The spec is ark4u/DOGE#1 and its tickets; `backend/` (loader and read API) and `frontend/` (Next.js pages) are the bare-bones app from #3 that later tickets grow.
+Indian Parliament tracker: past Sessions, sitting Members, and what is happening while a Session is underway. Its public name is **Open Sabha** (खुली सभा); "DOGE" is the repository's working name and never appears in the site's interface (ADR 0006). The spec is ark4u/DOGE#1 and its tickets; `backend/` (loader and read API) and `frontend/` (Next.js pages) are the bare-bones app from #3 that later tickets grow.
 
 ## Checks
 

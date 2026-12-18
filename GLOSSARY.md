@@ -1,6 +1,6 @@
-# DOGE
+# Open Sabha
 
-A neutral, sourced record of what the Indian Parliament and its Members do, written for citizens: past Sessions, sitting Members, and what is happening while a Session is underway.
+A neutral, sourced record of what the Indian Parliament and its Members do, written for citizens: past Sessions, sitting Members, and what is happening while a Session is underway. Open Sabha (खुली सभा) is the public name; DOGE is only the repository's working name (ADR 0006).
 
 ## Language
 
