@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import Engine
 
-from doge.loader import load_sitting_days
+from doge.loader import load_calendar
 from doge.sansad import ShapeChanged
 from tests.conftest import Site, at, saved
 
@@ -16,7 +16,7 @@ CALENDAR_URL = "https://sansad.in/api_ls/business/AllLoksabhaAndSessionDates"
 def test_names_the_next_sitting_day_from_the_official_calendar(engine: Engine) -> None:
     site = Site(engine, saved(CALENDAR))
     clock = at("2026-12-18 09:00")
-    load_sitting_days(engine, site.client(clock))
+    load_calendar(engine, site.client(clock))
 
     assert site.get("/today", clock) == {
         "date": "2026-12-18",
@@ -32,7 +32,7 @@ def test_names_the_next_sitting_day_from_the_official_calendar(engine: Engine) -
 
 def test_on_a_sitting_day_says_so_and_names_the_one_after(engine: Engine) -> None:
     site = Site(engine, saved(CALENDAR))
-    load_sitting_days(engine, site.client(at("2026-12-18 09:00")))
+    load_calendar(engine, site.client(at("2026-12-18 09:00")))
 
     today = site.get("/today", at("2026-12-24 23:59"))
 
@@ -44,7 +44,7 @@ def test_on_a_sitting_day_says_so_and_names_the_one_after(engine: Engine) -> Non
 
 def test_after_the_last_scheduled_sitting_day_names_none(engine: Engine) -> None:
     site = Site(engine, saved(CALENDAR))
-    load_sitting_days(engine, site.client(at("2026-12-18 09:00")))
+    load_calendar(engine, site.client(at("2026-12-18 09:00")))
 
     today = site.get("/today", at("2026-12-31 08:00"))
 
@@ -54,14 +54,14 @@ def test_after_the_last_scheduled_sitting_day_names_none(engine: Engine) -> None
 
 def test_loading_again_replaces_the_calendar_and_its_date(engine: Engine) -> None:
     site = Site(engine, saved(CALENDAR))
-    load_sitting_days(engine, site.client(at("2026-12-18 09:00")))
+    load_calendar(engine, site.client(at("2026-12-18 09:00")))
 
     # The second fetch finds Session 9 cut to its first four Sittings.
     calendar = saved(CALENDAR)
     session_9 = calendar.body[-1]["sessions"][-1]
     session_9["dates"] = ["21/12/2026", "22/12/2026", "23/12/2026", "24/12/2026"]
     site.transport.saved = [calendar]
-    load_sitting_days(engine, site.client(at("2026-12-26 06:00")))
+    load_calendar(engine, site.client(at("2026-12-26 06:00")))
 
     today = site.get("/today", at("2026-12-26 06:00"))
     assert today["next_sitting_day"] is None
@@ -70,7 +70,7 @@ def test_loading_again_replaces_the_calendar_and_its_date(engine: Engine) -> Non
 
 def test_a_changed_answer_fails_loudly_and_keeps_the_calendar_already_loaded(engine: Engine) -> None:
     site = Site(engine, saved(CALENDAR))
-    load_sitting_days(engine, site.client(at("2026-12-18 09:00")))
+    load_calendar(engine, site.client(at("2026-12-18 09:00")))
 
     # sansad.in renames a field the loader relies on.
     calendar = saved(CALENDAR)
@@ -78,8 +78,8 @@ def test_a_changed_answer_fails_loudly_and_keeps_the_calendar_already_loaded(eng
         for session in lok_sabha["sessions"]:
             session["sittingDates"] = session.pop("dates")
     site.transport.saved = [calendar]
-    with pytest.raises(ShapeChanged, match="no sessionNo or dates list"):
-        load_sitting_days(engine, site.client(at("2026-12-19 09:00")))
+    with pytest.raises(ShapeChanged, match="no sessionNo, sessionPeriod or dates list"):
+        load_calendar(engine, site.client(at("2026-12-19 09:00")))
 
     today = site.get("/today", at("2026-12-19 09:00"))
     assert today["next_sitting_day"] == {"date": "2026-12-21", "lok_sabha": 18, "session": 9}
@@ -88,13 +88,13 @@ def test_a_changed_answer_fails_loudly_and_keeps_the_calendar_already_loaded(eng
 
 def test_an_answer_without_the_18th_lok_sabha_fails_loudly_and_keeps_the_calendar(engine: Engine) -> None:
     site = Site(engine, saved(CALENDAR))
-    load_sitting_days(engine, site.client(at("2026-12-18 09:00")))
+    load_calendar(engine, site.client(at("2026-12-18 09:00")))
 
     calendar = saved(CALENDAR)
     calendar.body[:] = [lok_sabha for lok_sabha in calendar.body if lok_sabha["loksabha"] != 18]
     site.transport.saved = [calendar]
     with pytest.raises(ShapeChanged, match="no 18th Lok Sabha"):
-        load_sitting_days(engine, site.client(at("2026-12-19 09:00")))
+        load_calendar(engine, site.client(at("2026-12-19 09:00")))
 
     today = site.get("/today", at("2026-12-19 09:00"))
     assert today["next_sitting_day"] == {"date": "2026-12-21", "lok_sabha": 18, "session": 9}

@@ -1,8 +1,10 @@
 // Today: the first sliver of the Today page (#11 adds the rest). Each section is a
 // citizen's question answered in plain words (the design chosen on #11).
+import Link from "next/link";
 import { getToday } from "@/lib/api";
-import { formatDate, formatIstTime } from "@/lib/dates";
+import { formatDate } from "@/lib/dates";
 import { format, getMessages } from "@/lib/messages";
+import { SourceNote } from "./SourceNote";
 
 export default async function TodayPage() {
   const m = getMessages();
@@ -28,16 +30,15 @@ export default async function TodayPage() {
       {next ? (
         <>
           <p className="answer next">{formatDate(next.date)}</p>
-          <p className="sub">{format(m.today.session, { session: next.session })}</p>
+          <p className="sub">
+            <Link href={`/sessions/${next.session}`}>{format(m.session.name, { session: next.session })}</Link>
+          </p>
         </>
       ) : (
         <p className="sub">{m.today.noneScheduled}</p>
       )}
 
-      <p className="source">
-        <a href={today.source.url}>{format(m.source.link, { credit: today.source.credit })}</a>
-        <span>{format(m.source.fetchedAt, { time: formatIstTime(today.source.fetched_at) })}</span>
-      </p>
+      <SourceNote source={today.source} />
     </>
   );
 }

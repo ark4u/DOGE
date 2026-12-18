@@ -5,15 +5,44 @@
     "tagline": "The Lok Sabha, plainly",
     "description": "A neutral, sourced record of what the Lok Sabha and its Members do."
   },
+  "nav": {
+    "sessions": "Sessions"
+  },
+  "session": {
+    "name": "Session {session}"
+  },
   "today": {
     "question": "Is the Lok Sabha sitting today?",
     "yes": "Yes, today is a Sitting day.",
     "no": "No, today is not a Sitting day.",
     "calendarNote": "{date}. This comes from the official calendar, which cannot tell whether the House is sitting at this moment.",
     "nextQuestion": "When does it sit next?",
-    "session": "Session {session}",
     "noneScheduled": "No more Sitting days are scheduled yet.",
     "notLoaded": "The official calendar has not been loaded yet, so we cannot say."
+  },
+  "sessions": {
+    "title": "Sessions of the 18th Lok Sabha",
+    "intro": "A Session runs from the House's first Sitting after it is summoned until it is prorogued. Some break for a Recess and meet again, in more than one Sitting period.",
+    "sittings": {
+      "one": "{count} Sitting",
+      "other": "{count} Sittings"
+    },
+    "scheduled": {
+      "one": "{count} Sitting day scheduled",
+      "other": "{count} Sitting days scheduled"
+    },
+    "heldAndScheduled": "{sittings} so far, {scheduled}",
+    "notLoaded": "The official calendar has not been loaded yet."
+  },
+  "sessionPage": {
+    "back": "← All Sessions",
+    "sittingPeriod": "Sitting period {number}",
+    "recess": "Recess: {range}",
+    "scheduled": "scheduled"
+  },
+  "sitting": {
+    "back": "← Session {session}",
+    "period": "Sitting period {number}, {range}"
   },
   "source": {
     "link": "Source: {credit} ↗",
@@ -27,5 +56,10 @@
   },
   "time": {
     "ist": "{time} IST"
+  },
+  "notFound": {
+    "title": "Not found",
+    "text": "There is no page at this address.",
+    "home": "Go to Today"
   }
 }
