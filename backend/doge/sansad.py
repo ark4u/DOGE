@@ -17,6 +17,7 @@ ever stored (ADR 0004).
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import re
 import time
@@ -88,8 +89,9 @@ class SavedResponse:
 
     @classmethod
     def from_file(cls, path: Path) -> list[SavedResponse]:
-        """The saved responses in a file: one, or a list of them."""
-        data = json.loads(path.read_text())
+        """The saved responses in a file: one, or a list of them. A file whose name ends
+        in .gz is read through gzip."""
+        data = json.loads(gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_text())
         return [cls.from_json(item) for item in data] if isinstance(data, list) else [cls.from_json(data)]
 
     def raw(self) -> bytes:
@@ -286,6 +288,42 @@ class OfficePage(StrEnum):
         return f"{SANSAD}/ls/about/{self.value}"
 
 
+class QuestionType(StrEnum):
+    """A starred Question is answered orally in the House, an unstarred one in writing.
+    Each type is numbered on its own within a Session."""
+
+    STARRED = "STARRED"
+    UNSTARRED = "UNSTARRED"
+
+
+@dataclass(frozen=True)
+class AskedQuestion:
+    """A Question as sansad.in's Questions and answers search gives it: its number within
+    its Session and type, the date it was answered, its subject, the Ministry it was put
+    to, its askers' names in the order printed (each once), and the official question and
+    answer as PDFs in English and Hindi. The names are text only: who asked it is known by
+    the Members whose own list of Questions includes it."""
+
+    session: int
+    type: QuestionType
+    number: int
+    answer_date: date
+    subject: str
+    ministry: str
+    askers: tuple[str, ...]
+    pdf_url: str | None
+    pdf_url_hindi: str | None
+
+    @property
+    def key(self) -> tuple[int, QuestionType, int]:
+        return self.session, self.type, self.number
+
+
+# How many Questions to ask for in one page of a Member's list: more than any Member has
+# asked in the 18th Lok Sabha so far, so that most lists come in one request.
+QUESTIONS_PAGE_SIZE = 1000
+
+
 def profile_url(house: House, number: int) -> str:
     """A member's official sansad.in profile, with their position history and their
     contact details (ADR 0004)."""
@@ -343,6 +381,26 @@ POSITION_FIELDS = frozenset({"period", "positionHeld", "position", "createdAt", 
 # but not the holders' email addresses, phone numbers or photos, nor the page's labels.
 OFFICE_PAGE_FIELDS = frozenset(
     {"props", "pageProps", "page", "buildId", "present", "former", "mpsno", "name", "officerType", "period", "remarks"}
+)
+
+# The fields of a Member's list of Questions that DOGE keeps: what a Question is, who is
+# named on it and where its official question and answer are. The answer has fields for
+# the question and answer text too, empty so far; they are never kept (ADR 0004).
+QUESTION_FIELDS = frozenset(
+    {
+        "listOfQuestions",
+        "totalRecordSize",
+        "quesNo",
+        "subjects",
+        "lokNo",
+        "member",
+        "ministry",
+        "type",
+        "date",
+        "sessionNo",
+        "questionsFilePath",
+        "questionsFilePathHindi",
+    }
 )
 
 
@@ -416,6 +474,34 @@ class SourceClient:
             path, params, field = "/api_rs/member/position-held", {"mpCode": number, "locale": "en"}, "position"
         fetched = self._get_json(path, params, keep=POSITION_FIELDS)
         return Fetched(fetched.url, fetched.fetched_at, _parse_positions(fetched.url, fetched.value, field))
+
+    def questions_asked_by(self, mpsno: int) -> Fetched[list[AskedQuestion]]:
+        """Every Question a Member has asked in the 18th Lok Sabha, alone or jointly, as the
+        Questions and answers search lists them by the Member's number (its `memberCode`
+        filter, which the search's own Member list fills with `mpNo`). A Question is listed
+        once it is answered. The list comes in pages; the result is dated by its first."""
+        def page(number: int) -> tuple[Fetched[Any], list[AskedQuestion], int]:
+            params: dict[str, str | int] = {
+                "loksabhaNo": LOK_SABHA,
+                "memberCode": mpsno,
+                "pageNo": number,
+                "pageSize": QUESTIONS_PAGE_SIZE,
+                "locale": "en",
+            }
+            fetched = self._get_json("/api_ls/question/qetFilteredQuestionsAns", params, keep=QUESTION_FIELDS)
+            return fetched, *_parse_question_page(fetched.url, fetched.value)
+
+        first, questions, total = page(1)
+        number = 1
+        while len(questions) < total:
+            number += 1
+            _, listed, _ = page(number)
+            if not listed:
+                break
+            questions += listed
+        if len(questions) != total:
+            raise ShapeChanged(first.url, f"the list gives {len(questions)} of the {total} Questions it counts")
+        return Fetched(first.url, first.fetched_at, questions)
 
     def office_holders(self, page: OfficePage) -> Fetched[OfficeHolders]:
         """The present and former holders of an Office, from the data of its Lok Sabha page."""
@@ -710,6 +796,65 @@ def _parse_office_holder(url: str, entry: Any) -> OfficeHolder:
     if not isinstance(remarks, str | None):
         raise ShapeChanged(url, f"holder {number}'s remarks are not text")
     return OfficeHolder(number, _tidy(name) if name else None, period or "", _tidy(remarks) if remarks else None)
+
+
+def _parse_question_page(url: str, data: Any) -> tuple[list[AskedQuestion], int]:
+    """One page of the Questions and answers search, and how many Questions it counts in all."""
+    match data:
+        case [{"listOfQuestions": list(entries), "totalRecordSize": int(total)}]:
+            return [_parse_question(url, entry) for entry in entries], total
+        case _:
+            raise ShapeChanged(url, f"expected one listOfQuestions with its totalRecordSize: {_brief(data)}")
+
+
+def _parse_question(url: str, entry: Any) -> AskedQuestion:
+    match entry:
+        case {
+            "quesNo": int(number),
+            "subjects": str(subject),
+            "lokNo": str(lok_sabha),
+            "member": list(askers),
+            "ministry": str(ministry),
+            "type": str(kind),
+            "date": str(answered),
+            "sessionNo": str(session),
+        }:
+            pass
+        case _:
+            raise ShapeChanged(url, f"a Question lacks a field the loader reads: {_brief(entry)}")
+    who = f"{kind} Question {number}"
+    if lok_sabha.strip() != str(LOK_SABHA):
+        raise ShapeChanged(url, f"{who} is from Lok Sabha {lok_sabha!r}")
+    if kind not in tuple(QuestionType):
+        raise ShapeChanged(url, f"{who} has an unknown type")
+    if not session.strip().isdigit():
+        raise ShapeChanged(url, f"{who}'s sessionNo is not a number: {session!r}")
+    try:
+        answer_date = datetime.strptime(answered.strip(), "%d.%m.%Y").date()
+    except ValueError as e:
+        raise ShapeChanged(url, f"{who}'s answer date is not dd.mm.yyyy: {answered!r}") from e
+    if not all(isinstance(name, str) and _tidy(name) for name in askers):
+        raise ShapeChanged(url, f"{who} names an asker that is not text")
+    links = []
+    for field in ("questionsFilePath", "questionsFilePathHindi"):
+        link = entry.get(field)
+        if link is not None and not (isinstance(link, str) and link.startswith(SANSAD + "/")):
+            raise ShapeChanged(url, f"{who}'s {field} is not a sansad.in address")
+        links.append(link or None)
+    if not _tidy(subject) or not _tidy(ministry):
+        raise ShapeChanged(url, f"{who} has no subject or Ministry")
+    return AskedQuestion(
+        session=int(session),
+        type=QuestionType(kind),
+        number=number,
+        answer_date=answer_date,
+        subject=_tidy(subject),
+        ministry=_tidy(ministry),
+        # A Question sometimes prints an asker's name twice; it is one asker, named once.
+        askers=tuple(dict.fromkeys(_tidy(name) for name in askers)),
+        pdf_url=links[0],
+        pdf_url_hindi=links[1],
+    )
 
 
 def _without_title(name: str) -> str:

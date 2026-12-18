@@ -479,3 +479,59 @@ main {
 .tenures .lead.vacant {
   font-weight: 600;
 }
+
+/* A Question's facts: who asked it, its Ministry, when it was answered, its type and the
+   official question and answer, each label above its value. */
+.facts {
+  margin: 18px 0 0;
+  font-size: 15px;
+}
+
+.facts dt {
+  margin: 14px 0 2px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.facts .note {
+  display: block;
+  margin: 4px 0 0;
+}
+
+/* A Question's askers, or its official copies: one to a line, unmarked. */
+.facts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.facts li + li {
+  margin-top: 2px;
+}
+
+/* A list of Questions: the subject, linked, then its details. */
+.questions small + small {
+  margin-top: 2px;
+}
+
+/* A Ministry's Questions by Session: the Session listed below is not a link. */
+.sessions-picked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+}
+
+.listed {
+  margin: 18px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+}

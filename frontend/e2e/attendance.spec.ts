@@ -9,8 +9,10 @@ test("A by-election MP's Attendance, the Vacancy before her, and a Sitting's reg
   await page.getByRole("link", { name: "Priyanka Gandhi Vadra" }).click();
 
   // Measured only over her own time in the House, from her first Sitting after the by-election.
-  const figure = page.locator("section.figure");
-  await expect(figure.getByRole("heading", { level: 2, name: "Attendance" })).toBeVisible();
+  const figure = page
+    .locator("section.figure")
+    .filter({ has: page.getByRole("heading", { level: 2, name: "Attendance" }) });
+  await expect(figure).toBeVisible();
   await expect(figure).toContainText(/Signed the register on \d+ of 135 Sittings/);
   await expect(figure).toContainText("House average: 85%, over 487 Members");
   await expect(figure).toContainText("Measured over their time in the House, 25 Nov 2024 – 3 Dec 2026");
@@ -45,7 +47,12 @@ test("A by-election MP's Attendance, the Vacancy before her, and a Sitting's reg
 
   // A Minister is not required to sign: not applicable, never zero.
   await page.goto("/members/4268-lucknow-uttar-pradesh");
-  await expect(page.locator("section.figure .headline")).toHaveText("Not applicable while Cabinet Minister");
+  await expect(
+    page
+      .locator("section.figure")
+      .filter({ has: page.getByRole("heading", { level: 2, name: "Attendance" }) })
+      .locator(".headline"),
+  ).toHaveText("Not applicable while Cabinet Minister");
 
   // The day she first sat, the register lists every Member under their code.
   await page.goto("/sittings/2024-11-25");

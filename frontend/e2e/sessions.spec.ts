@@ -20,14 +20,15 @@ test("Sessions lead to a Session's Sitting periods and Recess, and on to a Sitti
   // Scheduled, but the House adjourned on 1 Dec until 3 Dec.
   await expect(page.getByText("Scheduled, but the House did not sit: Wed, 2 Dec")).toBeVisible();
   await expect(page.getByRole("link", { name: "Wed, 2 Dec" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: /Source: Lok Sabha Secretariat/ })).toHaveCount(2);
+  // The calendar, the debates and the Questions.
+  await expect(page.getByRole("link", { name: /Source: Lok Sabha Secretariat/ })).toHaveCount(3);
   await expect(page.getByText(/Debates as fetched on/)).toBeVisible();
 
   await page.getByRole("link", { name: "Tue, 1 Dec" }).click();
   await expect(page.getByRole("heading", { name: "Tuesday, 1 December 2026" })).toBeVisible();
   await expect(page.getByText("Sitting period 2, 30 Nov – 3 Dec 2026")).toBeVisible();
-  // The calendar, the debates and the day's attendance list.
-  await expect(page.getByRole("link", { name: /Source: Lok Sabha Secretariat/ })).toHaveCount(3);
+  // The calendar, the debates, the day's attendance list and the Questions.
+  await expect(page.getByRole("link", { name: /Source: Lok Sabha Secretariat/ })).toHaveCount(4);
 });
 
 for (const [date, why] of [

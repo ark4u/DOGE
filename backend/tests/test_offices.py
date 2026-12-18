@@ -188,6 +188,8 @@ def test_a_ministry_page_names_its_ministers_today(engine: Engine) -> None:
             },
         ],
         "source": council,
+        # Questions come with the questions step.
+        "questions": None,
     }
     ministries = site.get("/ministries", FETCHED)
     assert ministries["source"] == council

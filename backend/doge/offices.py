@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
 
-from doge.slugs import slugify
+from doge.slugs import ascii_fold, slugify
 
 
 class OfficeKind(StrEnum):
@@ -219,6 +219,16 @@ def _ministry(unit: str, bare_is_ministry: bool = False) -> Ministry | None:
     else:
         return None
     return Ministry(slugify(re.sub(r"^ministry of ", "", name, flags=re.I)), name)
+
+
+def ministry_key(name: str) -> str:
+    """A Ministry's name as other lists write it ("HOME AFFAIRS", "Co-operation", "ATOMIC
+    ENERGY") or as the Offices name it ("Ministry of Home Affairs", "Ministry of
+    Cooperation", "Department of Atomic Energy"), reduced to its letters and digits, so
+    the same Ministry has the same key however it is written."""
+    text = re.sub(r"\s*&\s*", " and ", ascii_fold(name).strip())
+    text = re.sub(r"^(?:the\s+)?(?:ministry|department)\s+of\s+", "", text)
+    return re.sub(r"[^a-z0-9]", "", text)
 
 
 def _add(ministries: list[Ministry], ministry: Ministry | None) -> None:

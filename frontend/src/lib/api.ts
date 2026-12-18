@@ -29,6 +29,8 @@ export type Session = {
   not_held: string[];
   source: Source | null;
   debates_source: Source | null;
+  // How many Questions were answered in it; null until Questions are loaded.
+  questions: (QuestionCounts & QuestionsSource) | null;
 };
 // The register's codes, in the order of its legend.
 export const attendanceCodes = ["S", "S*", "S#", "NS", "NS@", "NR"] as const;
@@ -51,6 +53,8 @@ export type Sitting = {
   debates_source: Source | null;
   // Every Member in the day's attendance list; null until it is loaded and published.
   attendance: SittingAttendance | null;
+  // The Questions answered that day; null until Questions are loaded.
+  questions: SittingQuestions | null;
 };
 
 export type Party = { name: string; short_name: string };
@@ -117,6 +121,7 @@ export type Member = {
   offices: Office[];
   time_in_house: TimeInHouse | null;
   attendance: MemberAttendance | null;
+  questions: MemberQuestions | null;
 };
 
 export type ConstituencyMember = {
@@ -154,10 +159,65 @@ export type Person = {
   source: Source | null;
 };
 
+export type QuestionType = "STARRED" | "UNSTARRED";
+// A Question as lists show it: its subject, never its text (ADR 0004). `ministry` is null
+// when no Ministry of the name the source gives (`ministry_as_given`) is loaded. Every
+// Member who asked it is in `askers`: each asker of a joint Question asked it.
+export type QuestionBrief = {
+  slug: string;
+  session: number;
+  type: QuestionType;
+  number: number;
+  answer_date: string;
+  subject: string;
+  ministry: MinistryBrief | null;
+  ministry_as_given: string;
+  askers: { slug: string; name: string }[];
+};
+// The askers' names as printed, and the official question and answer in English and Hindi.
+export type Question = QuestionBrief & {
+  // False when sansad.in dates the answer to a day that is not a Sitting: no Sitting page.
+  at_sitting: boolean;
+  // The names as the Question prints them, each once; empty when it prints none.
+  askers_as_given: string[];
+  pdf_url: string | null;
+  pdf_url_hindi: string | null;
+  source: Source;
+};
+export type QuestionCounts = { answered: number; starred: number; unstarred: number };
+// Questions are "data up to" the latest Sitting at which loaded Questions were answered.
+export type QuestionsSource = { data_up_to: string; source: Source };
+// Starred first, each type in number order; empty for a Sitting after data_up_to.
+export type SittingQuestions = QuestionCounts & QuestionsSource & { questions: QuestionBrief[] };
+// Asked `asked` Questions, measured over `sittings` Sittings: those of their time in the
+// House at which Questions were answered, less those on which they held an Office whose
+// holders ask none (`not_applicable`); `sittings` is 0 when the figure applies on none of
+// them. The count takes every Question answered in that time on a day they held no such
+// Office, a Sitting or not. The House average is for as many Sittings as theirs.
+export type MemberQuestions = {
+  asked: number;
+  starred: number;
+  unstarred: number;
+  joint: number;
+  sittings: number;
+  not_applicable: { office: Office | null; sittings: number }[];
+  house_average: { asked: number; starred: number; unstarred: number; members: number } | null;
+  questions: QuestionBrief[];
+  data_up_to: string;
+  source: Source;
+};
+// A Ministry's Questions per Session, latest first, and those of `session` listed.
+export type MinistryQuestions = QuestionsSource & {
+  sessions: { session: number; answered: number }[];
+  session: number | null;
+  questions: QuestionBrief[];
+};
+
 export type PersonBrief = { slug: string; name: string };
 export type MinistryHolder = { person: PersonBrief; level: MinisterLevel; first_date: string; source: Source };
 // Its Ministers today, most senior level first; the source is the Council of Ministers list.
 export type Ministry = { slug: string; name: string; ministers: MinistryHolder[]; source: Source | null };
+export type MinistryPage = Ministry & { questions: MinistryQuestions | null };
 export type Ministries = { ministries: Ministry[]; source: Source | null };
 
 export function apiUrl(): string {
@@ -230,6 +290,12 @@ export function getMinistries(): Promise<Ministries> {
   return get<Ministries>("/ministries");
 }
 
-export function findMinistry(slug: string): Promise<Ministry | null> {
-  return find<Ministry>(`/ministries/${encodeURIComponent(slug)}`);
+/** A Ministry's page, with its Questions of `session`, or else of the latest Session. */
+export function findMinistry(slug: string, session?: string): Promise<MinistryPage | null> {
+  const query = session ? `?${new URLSearchParams({ session })}` : "";
+  return find<MinistryPage>(`/ministries/${encodeURIComponent(slug)}${query}`);
+}
+
+export function findQuestion(slug: string): Promise<Question | null> {
+  return find<Question>(`/questions/${encodeURIComponent(slug)}`);
 }

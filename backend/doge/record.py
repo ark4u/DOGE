@@ -22,6 +22,7 @@ down to the Office held on it.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -31,7 +32,7 @@ from sqlalchemy import Connection, select
 
 from doge.db import office, person
 from doge.offices import MinisterLevel, OfficeKind
-from doge.sansad import AttendanceCode
+from doge.sansad import AttendanceCode, QuestionType
 
 
 @dataclass(frozen=True)
@@ -165,3 +166,88 @@ def not_required_while(days: Iterable[date], offices: Iterable[HeldOffice]) -> M
     of the Opposition do not sign. The result's `sittings` are the days no loaded
     Office explains."""
     return measure_over(days, offices, not_while=frozenset(OfficeKind))
+
+
+# The Offices whose holders ask no Questions: a Minister answers them (ADR 0002). While a
+# Member holds one, Questions are "not applicable". Whether any other Office, such as the
+# Speaker's, also asks none is for the maintainer to decide (#8); until then it counts.
+QUESTIONS_NOT_WHILE = frozenset({OfficeKind.MINISTER})
+
+
+@dataclass(frozen=True)
+class Questions:
+    """The Questions a Member asked, a joint Question counting for each of its askers, and
+    the `sittings` Sittings the figure is measured over."""
+
+    starred: int
+    unstarred: int
+    sittings: int
+
+    @property
+    def asked(self) -> int:
+        return self.starred + self.unstarred
+
+    @property
+    def per_sitting(self) -> PerSitting | None:
+        """Each number for one Sitting, so that Members with different times in the House
+        can be averaged; None when the figure applies on none of their Sittings, so that
+        it is left out of the House average."""
+        if not self.sittings:
+            return None
+        return PerSitting(self.starred / self.sittings, self.unstarred / self.sittings)
+
+
+@dataclass(frozen=True)
+class PerSitting:
+    """Questions asked per Sitting: starred, unstarred and both."""
+
+    starred: float
+    unstarred: float
+
+    @property
+    def asked(self) -> float:
+        return self.starred + self.unstarred
+
+
+@dataclass(frozen=True)
+class QuestionsMeasured(Measured):
+    """What a Member's Questions are counted over. `sittings`: the Sittings of their time in
+    the House at which Questions were answered, less those on which they held an Office
+    whose holders ask none (`not_applicable`); the figure is per one of these. `days`:
+    every day of their time in the House on which Questions were answered, less the same.
+    The two differ where sansad.in dates a day's answers to a day that is not a Sitting:
+    those Questions count, but the day is not a Sitting."""
+
+    days: frozenset[date]
+
+
+def questions_measured_over(
+    answered: Iterable[date], sittings: Collection[date], offices: Collection[HeldOffice]
+) -> QuestionsMeasured:
+    """Measures a Member's Questions over `answered`, the days of their time in the House on
+    which Questions were answered. A Sitting without Questions, such as the first Session's,
+    or one whose answers are not published yet, counts against no one."""
+    days = set(answered)
+    measured = measure_over(days & set(sittings), offices, QUESTIONS_NOT_WHILE)
+    return QuestionsMeasured(
+        measured.sittings,
+        measured.not_applicable,
+        frozenset(measure_over(days, offices, QUESTIONS_NOT_WHILE).sittings),
+    )
+
+
+def count_questions(asked: Iterable[tuple[date, QuestionType]], measured: QuestionsMeasured) -> Questions:
+    """A Member's Questions: one for each Question they are named on, of each type, answered
+    on a day they are measured over."""
+    counted = Counter(kind for day, kind in asked if day in measured.days)
+    return Questions(counted[QuestionType.STARRED], counted[QuestionType.UNSTARRED], len(measured.sittings))
+
+
+def questions_house_average(figures: Iterable[Questions]) -> tuple[PerSitting, int] | None:
+    """The House average of Questions per Sitting, over the Members the figure applies to,
+    each measured over their own Sittings, and how many Members that is."""
+    rates = [rate for f in figures if (rate := f.per_sitting) is not None]
+    starred, unstarred = house_average(r.starred for r in rates), house_average(r.unstarred for r in rates)
+    if starred is None or unstarred is None:
+        return None
+    return PerSitting(starred, unstarred), len(rates)

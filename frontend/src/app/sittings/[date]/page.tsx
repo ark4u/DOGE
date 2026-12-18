@@ -1,11 +1,12 @@
-// A Sitting: its date, Session and Sitting period, and its Attendance. Later tickets add
-// its papers, Questions, Bills and debate items.
+// A Sitting: its date, Session and Sitting period, its Attendance and the Questions
+// answered that day. Later tickets add its papers, Bills and debate items.
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { findSitting } from "@/lib/api";
 import { formatDate, formatRange } from "@/lib/dates";
 import { format, getMessages } from "@/lib/messages";
 import { SittingAttendance } from "../../SittingAttendance";
+import { SittingQuestions } from "../../SittingQuestions";
 import { SourceNote } from "../../SourceNote";
 
 export default async function SittingPage({ params }: PageProps<"/sittings/[date]">) {
@@ -37,6 +38,14 @@ export default async function SittingPage({ params }: PageProps<"/sittings/[date
         <>
           <h2 className="section-title">{m.attendance.sittingTitle}</h2>
           <p className="note">{m.attendance.sittingNotLoaded}</p>
+        </>
+      )}
+      {sitting.questions ? (
+        <SittingQuestions date={sitting.date} questions={sitting.questions} />
+      ) : (
+        <>
+          <h2 className="section-title">{m.questions.sittingTitle}</h2>
+          <p className="note">{m.questions.notLoadedYet}</p>
         </>
       )}
     </>

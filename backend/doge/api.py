@@ -13,7 +13,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel
-from sqlalchemy import ColumnElement, Connection, Engine, Select, Subquery, and_, func, or_, select
+from sqlalchemy import ColumnElement, Connection, Engine, Select, Subquery, and_, case, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from doge import LOK_SABHA
@@ -22,6 +22,7 @@ from doge.db import (
     ATTENDANCE_SOURCES,
     MEMBERS,
     MINISTERS,
+    QUESTIONS_SOURCES,
     SITTING_DAYS,
     VACANT_CONSTITUENCIES,
     attendance,
@@ -36,14 +37,30 @@ from doge.db import (
     party_snapshot,
     person,
     photo,
+    question,
+    question_asker,
+    questions_source,
     record_source,
     sitting,
     sitting_day,
     sitting_period,
 )
 from doge.offices import MinisterLevel, OfficeKind
-from doge.record import Attendance, HeldOffice, count_attendance, held_offices, house_average, not_required_while
-from doge.sansad import SANSAD, AttendanceCode, House, profile_url
+from doge.record import (
+    Attendance,
+    HeldOffice,
+    PerSitting,
+    Questions,
+    QuestionsMeasured,
+    count_attendance,
+    count_questions,
+    held_offices,
+    house_average,
+    not_required_while,
+    questions_house_average,
+    questions_measured_over,
+)
+from doge.sansad import SANSAD, AttendanceCode, House, QuestionType, profile_url
 from doge.search import Searchable, search
 from doge.slugs import slugify
 
@@ -60,6 +77,9 @@ DEBATES_PAGE = "https://sansad.in/ls/debates/uncorrected"
 # sansad.in's own page for Members' attendance, where citizens can look up any Sitting or
 # Member: a Member's figure is counted from many days' lists, so it links here.
 ATTENDANCE_PAGE = "https://sansad.in/ls/members/attendance"
+# sansad.in's own page for Questions and answers, where citizens can search them by Member,
+# Ministry, date or number: Questions are read from many Members' lists, so they link here.
+QUESTIONS_PAGE = "https://sansad.in/ls/questions/questions-and-answers"
 
 # Ministers' levels, most senior first.
 SENIORITY = list(MinisterLevel)
@@ -144,6 +164,8 @@ class Sitting(BaseModel):
     debates_source: Source | None
     # None until the day's attendance list is loaded, or while it is not published.
     attendance: SittingAttendance | None
+    # None until Questions are loaded.
+    questions: SittingQuestions | None
 
 
 class Recess(BaseModel):
@@ -165,6 +187,8 @@ class Session(BaseModel):
     # The calendar, and the Session's debate dates.
     source: Source | None
     debates_source: Source | None
+    # None until Questions are loaded.
+    questions: SessionQuestions | None
 
 
 class Party(BaseModel):
@@ -292,6 +316,8 @@ class Member(BaseModel):
     # None until the Member is in a loaded attendance list.
     time_in_house: TimeInHouse | None
     attendance: MemberAttendance | None
+    # None until Questions are loaded and the Member is in a loaded attendance list.
+    questions: MemberQuestions | None
 
 
 class MinistryBrief(BaseModel):
@@ -311,6 +337,128 @@ class Office(BaseModel):
     end_not_published: bool
     # The page that gives its dates.
     source: Source
+
+
+class AskerBrief(BaseModel):
+    """A Member who asked a Question, and their page."""
+
+    slug: str
+    name: str
+
+
+class QuestionBrief(BaseModel):
+    """A Question as lists show it. Its subject is shown; the question and answer are
+    linked from its own page, never reproduced (ADR 0004)."""
+
+    slug: str
+    session: int
+    type: QuestionType
+    # Numbered within its Session and type.
+    number: int
+    answer_date: dt.date
+    subject: str
+    # The Ministry it was put to, if one of that name is loaded, and the Ministry as the
+    # source names it ("ATOMIC ENERGY").
+    ministry: MinistryBrief | None
+    ministry_as_given: str
+    # Every Member who asked it, by name: each asker of a joint Question asked it.
+    askers: list[AskerBrief]
+
+
+class Question(QuestionBrief):
+    # False when sansad.in dates the answer to a day that is not a Sitting, by the debates
+    # or the calendar, as it does a whole day's answers on 13 Mar 2025 and 19 and 20 Mar
+    # 2026: the answer date then has no Sitting page.
+    at_sitting: bool
+    # The askers' names as the Question prints them, in its order, each once.
+    askers_as_given: list[str]
+    # The official question and answer, in English and in Hindi (PDF on sansad.in).
+    pdf_url: str | None
+    pdf_url_hindi: str | None
+    # sansad.in's Questions and answers page, as the Question was fetched.
+    source: Source
+
+
+class QuestionCounts(BaseModel):
+    """How many Questions were answered: starred (orally) and unstarred (in writing)."""
+
+    answered: int
+    starred: int
+    unstarred: int
+
+
+class QuestionsSource(BaseModel):
+    # The latest Sitting at which loaded Questions were answered: Questions are "data up to" it.
+    data_up_to: dt.date
+    # sansad.in's Questions and answers page, as the Members' lists were fetched (the earliest).
+    source: Source
+
+
+class SittingQuestions(QuestionCounts, QuestionsSource):
+    # The Questions answered at the Sitting, starred first, each type in number order. Empty
+    # for a Sitting after `data_up_to`: its answers are not published yet.
+    questions: list[QuestionBrief]
+
+
+class SessionQuestions(QuestionCounts, QuestionsSource):
+    pass
+
+
+class QuestionsNotApplicable(BaseModel):
+    """Sittings the figure is not measured over, because of the Office held on them."""
+
+    office: Office | None
+    sittings: int
+
+
+class QuestionsHouseAverage(BaseModel):
+    """The House average for as many Sittings as this Member's: the mean, over the
+    `members` Members the figure applies to, of the Questions each asked per Sitting of
+    their own, times this Member's `sittings`."""
+
+    asked: float
+    starred: float
+    unstarred: float
+    members: int
+
+
+class MemberQuestions(BaseModel):
+    """Asked `asked` Questions (`starred` and `unstarred`), a joint Question counting for
+    each asker, measured over the `sittings` Sittings of the Member's time in the House at
+    which Questions were answered, less those on which they held an Office whose holders
+    ask none (`not_applicable`). The count takes every Question answered in that time, on a
+    day they held no such Office, including the few sansad.in dates to a day that is not a
+    Sitting. `sittings` is 0 when the figure applies on none of them: it is then "not
+    applicable", never zero."""
+
+    asked: int
+    starred: int
+    unstarred: int
+    # How many of them they asked jointly: other Members' lists include them too.
+    joint: int
+    sittings: int
+    not_applicable: list[QuestionsNotApplicable]
+    house_average: QuestionsHouseAverage | None
+    # Every Question they are named on, latest first.
+    questions: list[QuestionBrief]
+    data_up_to: dt.date
+    # sansad.in's Questions and answers page, as the Member's list was fetched.
+    source: Source
+
+
+class MinistrySession(BaseModel):
+    session: int
+    answered: int
+
+
+class MinistryQuestions(QuestionsSource):
+    # How many of its Questions were answered in each Session, latest first.
+    sessions: list[MinistrySession]
+    # The Session whose Questions are listed: the one asked for, if it answered any in it,
+    # or else the latest. None when it has answered none.
+    session: int | None
+    # Its Questions answered in that Session, latest first.
+    questions: list[QuestionBrief]
 
 
 class Membership(BaseModel):
@@ -396,6 +544,11 @@ class Ministry(BaseModel):
     source: Source | None
 
 
+class MinistryPage(Ministry):
+    # None until Questions are loaded.
+    questions: MinistryQuestions | None
+
+
 class Ministries(BaseModel):
     ministries: list[Ministry]
     source: Source | None
@@ -455,6 +608,8 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             periods = _sitting_periods(connection, number)
             source = _source(connection, SITTING_DAYS)
             debates_source = _debates_source(connection, [number])
+            questions = _questions_source(connection)
+            counts = _question_counts(connection, question.c.session == number) if questions else None
         dates = sorted({*sittings, *(d.date for d in days)})
         if not dates:
             raise HTTPException(404, f"Session {number} is not in the {LOK_SABHA}th Lok Sabha's calendar")
@@ -485,6 +640,9 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             not_held=[d.date for d in days if d.held is False],
             source=source,
             debates_source=debates_source,
+            questions=(
+                SessionQuestions(**counts.model_dump(), **questions.model_dump()) if questions and counts else None
+            ),
         )
 
     @app.get("/sittings/{date}")
@@ -499,6 +657,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             source = _source(connection, SITTING_DAYS)
             debates_source = _debates_source(connection, [row.session])
             day_attendance = _sitting_attendance(connection, date)
+            day_questions = _sitting_questions(connection, date)
         return Sitting(
             date=date,
             session=row.session,
@@ -506,6 +665,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
             source=source,
             debates_source=debates_source,
             attendance=day_attendance,
+            questions=day_questions,
         )
 
     @app.get("/search")
@@ -590,6 +750,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 else []
             )
             data_up_to, source = _attendance_source(connection)
+            questions = _member_questions(connection, row.member_id, row.mpsno, offices)
         profile = profile_url(House.LOK_SABHA, row.mpsno)
         return Member(
             slug=row.slug,
@@ -623,6 +784,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 if figure and data_up_to and source
                 else None
             ),
+            questions=questions,
         )
 
     @app.get("/constituencies/{slug}")
@@ -784,7 +946,9 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
         )
 
     @app.get("/ministries/{slug}")
-    def get_ministry(slug: str) -> Ministry:
+    def get_ministry(slug: str, session: int | None = None) -> MinistryPage:
+        """A Ministry with its Ministers today, and its Questions of one Session: `session`,
+        or else the latest in which it answered any."""
         day = today(clock)
         with engine.connect() as connection:
             row = connection.execute(select(ministry).where(ministry.c.slug == slug)).first()
@@ -792,7 +956,35 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 raise HTTPException(404, "No such Ministry")
             holders = _holders(connection, day, row.id)
             source = _source(connection, MINISTERS)
-        return Ministry(slug=row.slug, name=row.name, ministers=holders.get(row.id, []), source=_council(source))
+            questions = _ministry_questions(connection, row.id, session)
+        return MinistryPage(
+            slug=row.slug,
+            name=row.name,
+            ministers=holders.get(row.id, []),
+            source=_council(source),
+            questions=questions,
+        )
+
+    @app.get("/questions/{slug}")
+    def get_question(slug: str) -> Question:
+        with engine.connect() as connection:
+            row = connection.execute(
+                select(question).where(question.c.slug == slug, question.c.lok_sabha == LOK_SABHA)
+            ).first()
+            if row is None:
+                raise HTTPException(404, "No such Question")
+            (brief,) = _question_briefs(connection, question.c.id == row.id)
+            at_sitting = connection.execute(
+                select(exists().where(sitting.c.lok_sabha == LOK_SABHA, sitting.c.date == row.answer_date))
+            ).scalar_one()
+        return Question(
+            **brief.model_dump(),
+            at_sitting=at_sitting,
+            askers_as_given=row.askers_as_given,
+            pdf_url=row.pdf_url,
+            pdf_url_hindi=row.pdf_url_hindi,
+            source=Source(credit=CREDIT, url=QUESTIONS_PAGE, fetched_at=row.fetched_at.astimezone(IST)),
+        )
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -1214,3 +1406,238 @@ def _vacancies(tenures: Sequence[_Tenure], published: Sequence[dt.date]) -> list
             since, source = missed[0], None
         vacancies.append(Vacancy(since=since, since_source=source, until=until, sittings=len(unheld(since, until))))
     return vacancies
+
+
+# Starred Questions first, then unstarred: the order of the day's lists.
+_BY_TYPE = case({QuestionType.STARRED.value: 0, QuestionType.UNSTARRED.value: 1}, value=question.c.type)
+
+
+def _questions_source(connection: Connection) -> QuestionsSource | None:
+    """The latest Sitting at which loaded Questions were answered ("data up to"), and
+    sansad.in's Questions and answers page as the Members' lists were fetched, as of the
+    earliest fetch."""
+    data_up_to = connection.execute(
+        select(func.max(question.c.answer_date)).where(question.c.lok_sabha == LOK_SABHA)
+    ).scalar_one()
+    fetched_at = connection.execute(
+        select(func.min(record_source.c.fetched_at)).where(record_source.c.record_type.startswith(QUESTIONS_SOURCES))
+    ).scalar_one()
+    if data_up_to is None or fetched_at is None:
+        return None
+    return QuestionsSource(
+        data_up_to=data_up_to, source=Source(credit=CREDIT, url=QUESTIONS_PAGE, fetched_at=fetched_at.astimezone(IST))
+    )
+
+
+def _question_briefs(
+    connection: Connection, where: ColumnElement[bool], *order: ColumnElement[Any]
+) -> list[QuestionBrief]:
+    """The 18th Lok Sabha's Questions that `where` picks, in `order`, each with its Ministry
+    and its askers by name."""
+    picked = and_(question.c.lok_sabha == LOK_SABHA, where)
+    rows = connection.execute(
+        select(
+            question.c.id,
+            question.c.slug,
+            question.c.session,
+            question.c.type,
+            question.c.number,
+            question.c.answer_date,
+            question.c.subject,
+            question.c.ministry_as_given,
+            ministry.c.slug.label("ministry_slug"),
+            ministry.c.name.label("ministry_name"),
+        )
+        .outerjoin(ministry, ministry.c.id == question.c.ministry_id)
+        .where(picked)
+        .order_by(*order, question.c.id)
+    ).all()
+    askers: dict[int, list[AskerBrief]] = {}
+    for asker in connection.execute(
+        select(question_asker.c.question_id, member.c.slug, person.c.name)
+        .join(member, member.c.id == question_asker.c.member_id)
+        .join(person, person.c.mpsno == member.c.mpsno)
+        .where(question_asker.c.question_id.in_(select(question.c.id).where(picked)))
+        .order_by(question_asker.c.question_id, person.c.name)
+    ):
+        askers.setdefault(asker.question_id, []).append(AskerBrief(slug=asker.slug, name=asker.name))
+    return [
+        QuestionBrief(
+            slug=row.slug,
+            session=row.session,
+            type=row.type,
+            number=row.number,
+            answer_date=row.answer_date,
+            subject=row.subject,
+            ministry=MinistryBrief(slug=row.ministry_slug, name=row.ministry_name) if row.ministry_slug else None,
+            ministry_as_given=row.ministry_as_given,
+            askers=askers.get(row.id, []),
+        )
+        for row in rows
+    ]
+
+
+def _question_counts(connection: Connection, where: ColumnElement[bool]) -> QuestionCounts:
+    """How many of the 18th Lok Sabha's Questions `where` picks, of each type."""
+    counted = dict(
+        connection.execute(
+            select(question.c.type, func.count())
+            .where(question.c.lok_sabha == LOK_SABHA, where)
+            .group_by(question.c.type)
+        ).all()
+    )
+    starred, unstarred = counted.get(QuestionType.STARRED, 0), counted.get(QuestionType.UNSTARRED, 0)
+    return QuestionCounts(answered=starred + unstarred, starred=starred, unstarred=unstarred)
+
+
+def _sitting_questions(connection: Connection, day: dt.date) -> SittingQuestions | None:
+    """The Questions answered at a Sitting, once Questions are loaded."""
+    source = _questions_source(connection)
+    if source is None:
+        return None
+    return SittingQuestions(
+        **_question_counts(connection, question.c.answer_date == day).model_dump(),
+        **source.model_dump(),
+        questions=_question_briefs(connection, question.c.answer_date == day, _BY_TYPE, question.c.number),
+    )
+
+
+def _ministry_questions(connection: Connection, ministry_id: int, session: int | None) -> MinistryQuestions | None:
+    """A Ministry's Questions answered in each Session, and the list of one Session's: the
+    one asked for, if it answered any in it, or else the latest."""
+    source = _questions_source(connection)
+    if source is None:
+        return None
+    sessions = [
+        MinistrySession(session=number, answered=count)
+        for number, count in connection.execute(
+            select(question.c.session, func.count())
+            .where(question.c.lok_sabha == LOK_SABHA, question.c.ministry_id == ministry_id)
+            .group_by(question.c.session)
+            .order_by(question.c.session.desc())
+        ).all()
+    ]
+    answered = [s.session for s in sessions]
+    listed = session if session in answered else (answered[0] if answered else None)
+    return MinistryQuestions(
+        **source.model_dump(),
+        sessions=sessions,
+        session=listed,
+        questions=(
+            _question_briefs(
+                connection,
+                and_(question.c.ministry_id == ministry_id, question.c.session == listed),
+                question.c.answer_date.desc(),
+                _BY_TYPE,
+                question.c.number,
+            )
+            if listed is not None
+            else []
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class _QuestionsCounted:
+    """A Member's Questions, counted over the Sittings they are measured over."""
+
+    questions: Questions
+    measured: QuestionsMeasured
+
+
+def _question_figures(connection: Connection) -> dict[int, _QuestionsCounted]:
+    """Every Member's Questions in the 18th Lok Sabha, by Member id: those answered in their
+    time in the House, less on days they held an Office whose holders ask none, measured
+    over the Sittings of that time at which Questions were answered. A Member not yet in
+    any attendance list has no time in the House, and no figure."""
+    answered = sorted(
+        connection.execute(select(question.c.answer_date).distinct().where(question.c.lok_sabha == LOK_SABHA)).scalars()
+    )
+    sittings = set(connection.execute(select(sitting.c.date).where(sitting.c.lok_sabha == LOK_SABHA)).scalars())
+    times = connection.execute(
+        _in_this_house(
+            select(
+                attendance.c.member_id,
+                member.c.mpsno,
+                func.min(attendance.c.date).label("first_sitting"),
+                func.max(attendance.c.date).label("last_sitting"),
+            )
+        ).group_by(attendance.c.member_id, member.c.mpsno)
+    ).all()
+    asked: dict[int, list[tuple[dt.date, QuestionType]]] = {}
+    for row in connection.execute(
+        select(question_asker.c.member_id, question.c.answer_date, question.c.type, func.count().label("questions"))
+        .join(question, question.c.id == question_asker.c.question_id)
+        .where(question.c.lok_sabha == LOK_SABHA)
+        .group_by(question_asker.c.member_id, question.c.answer_date, question.c.type)
+    ):
+        asked.setdefault(row.member_id, []).extend([(row.answer_date, QuestionType(row.type))] * row.questions)
+    offices = held_offices(connection)
+    figures = {}
+    for row in times:
+        days = [day for day in answered if row.first_sitting <= day <= row.last_sitting]
+        measured = questions_measured_over(days, sittings, offices.get(row.mpsno, []))
+        figures[row.member_id] = _QuestionsCounted(count_questions(asked.get(row.member_id, []), measured), measured)
+    return figures
+
+
+def _member_questions(
+    connection: Connection, member_id: int, mpsno: int, offices: list[Office]
+) -> MemberQuestions | None:
+    """A Member's Questions beside the House average, with every Question they are named on."""
+    loaded = _questions_source(connection)
+    figures = _question_figures(connection)
+    counted = figures.get(member_id)
+    if loaded is None or counted is None:
+        return None
+    figure, measured = counted.questions, counted.measured
+    other = question_asker.alias("other")
+    joint = connection.execute(
+        select(func.count())
+        .select_from(question_asker)
+        .join(question, question.c.id == question_asker.c.question_id)
+        .where(
+            question_asker.c.member_id == member_id,
+            question.c.answer_date.in_(measured.days),
+            exists().where(other.c.question_id == question_asker.c.question_id, other.c.member_id != member_id),
+        )
+    ).scalar_one()
+    average = questions_house_average(f.questions for f in figures.values())
+    source = _source(connection, questions_source(mpsno))
+    return MemberQuestions(
+        asked=figure.asked,
+        starred=figure.starred,
+        unstarred=figure.unstarred,
+        joint=joint,
+        sittings=figure.sittings,
+        not_applicable=[
+            QuestionsNotApplicable(office=_matching(offices, n.office), sittings=len(n.sittings))
+            for n in measured.not_applicable
+        ],
+        house_average=_questions_average(average, figure.sittings) if figure.sittings else None,
+        questions=_question_briefs(
+            connection,
+            question.c.id.in_(select(question_asker.c.question_id).where(question_asker.c.member_id == member_id)),
+            question.c.answer_date.desc(),
+            question.c.session.desc(),
+            _BY_TYPE,
+            question.c.number,
+        ),
+        data_up_to=loaded.data_up_to,
+        source=(
+            Source(credit=CREDIT, url=QUESTIONS_PAGE, fetched_at=source.fetched_at) if source else loaded.source
+        ),
+    )
+
+
+def _questions_average(average: tuple[PerSitting, int] | None, sittings: int) -> QuestionsHouseAverage | None:
+    """The House average for this many Sittings."""
+    if average is None:
+        return None
+    rate, members = average
+    return QuestionsHouseAverage(
+        asked=rate.asked * sittings,
+        starred=rate.starred * sittings,
+        unstarred=rate.unstarred * sittings,
+        members=members,
+    )

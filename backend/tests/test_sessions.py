@@ -232,8 +232,10 @@ def test_a_sitting_shows_its_date_session_and_sitting_period(engine: Engine) -> 
             "url": DEBATES_PAGE,
             "fetched_at": "2026-12-18T09:00:00+05:30",
         },
-        # Its attendance list comes with the attendance step.
+        # Its attendance list comes with the attendance step, its Questions with the
+        # questions step.
         "attendance": None,
+        "questions": None,
     }
 
 

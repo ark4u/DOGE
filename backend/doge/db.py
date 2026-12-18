@@ -74,6 +74,15 @@ def attendance_source(day: date) -> str:
 ATTENDANCE_SOURCES = "attendance/"
 
 
+def questions_source(mpsno: int) -> str:
+    """Each Member's list of Questions is read on its own, so each has its own row."""
+    return f"questions/{mpsno}"
+
+
+# All the Members' lists of Questions: the prefix every questions_source shares.
+QUESTIONS_SOURCES = "questions/"
+
+
 # A date on which the Lok Sabha is scheduled to sit, according to its official calendar.
 # `held` says whether it sat, by its Session's debate dates: null while the day is still
 # to come or its debates may not have been released yet.
@@ -232,6 +241,44 @@ attendance = Table(
     Column("date", Date, primary_key=True),
     Column("code", Text, nullable=False),
     CheckConstraint("code IN ('S', 'S*', 'S#', 'NS', 'NS@', 'NR')", name="attendance_code"),
+)
+
+# A Question put to a Ministry and answered on `answer_date`, numbered within its Session
+# and type (doge.sansad.QuestionType). `ministry_as_given` is the Ministry as the source
+# names it ("ATOMIC ENERGY"); `ministry_id` is the Ministry of that name, null when none
+# is loaded under it. `askers_as_given` are the askers' names as printed, in order: text
+# only, for checking. Who asked it is in `question_asker`. The subject is shown; the
+# question and answer are linked (`pdf_url`, `pdf_url_hindi`), never stored (ADR 0004).
+# `fetched_at` is the earliest fetch of a Member's list that gives it.
+question = Table(
+    "question",
+    metadata,
+    Column("id", Integer, Identity(), primary_key=True),
+    Column("lok_sabha", SmallInteger, nullable=False),
+    Column("session", SmallInteger, nullable=False),
+    Column("type", Text, nullable=False),
+    Column("number", Integer, nullable=False),
+    Column("slug", Text, nullable=False, unique=True),
+    Column("answer_date", Date, nullable=False),
+    Column("subject", Text, nullable=False),
+    Column("ministry_id", Integer, ForeignKey("ministry.id")),
+    Column("ministry_as_given", Text, nullable=False),
+    Column("askers_as_given", ARRAY(Text), nullable=False),
+    Column("pdf_url", Text),
+    Column("pdf_url_hindi", Text),
+    Column("fetched_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("lok_sabha", "session", "type", "number"),
+    CheckConstraint("type IN ('STARRED', 'UNSTARRED')", name="question_type"),
+)
+
+# Every Member who asked a Question, matched by their official number: the Member whose
+# own list of Questions on sansad.in includes it (ADR 0003). Each asker of a joint
+# Question asked it.
+question_asker = Table(
+    "question_asker",
+    metadata,
+    Column("question_id", Integer, ForeignKey("question.id", ondelete="CASCADE"), primary_key=True),
+    Column("member_id", Integer, ForeignKey("member.id"), primary_key=True),
 )
 
 # Our own copies of official Member photos, by the address they came from (ADR 0004).

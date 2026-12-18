@@ -1,11 +1,14 @@
 // A Ministry's page: the Ministers who answer for it today, most senior first, each since
-// the date the official record gives.
+// the date the official record gives; then the Questions put to it and answered, counted
+// by Session, with one Session's listed: the latest, or the one chosen.
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { findMinistry } from "@/lib/api";
-import { format, getMessages } from "@/lib/messages";
+import { formatShortDate } from "@/lib/dates";
+import { format, getMessages, pluralCount } from "@/lib/messages";
 import { officePeriod, officeTitle } from "@/lib/offices";
+import { QuestionList } from "../../QuestionList";
 import { SourceNote } from "../../SourceNote";
 
 const m = getMessages();
@@ -16,8 +19,14 @@ export async function generateMetadata(props: PageProps<"/ministries/[ministry]"
 }
 
 export default async function MinistryPage(props: PageProps<"/ministries/[ministry]">) {
-  const ministry = await findMinistry((await props.params).ministry);
+  const { session } = await props.searchParams;
+  const ministry = await findMinistry(
+    (await props.params).ministry,
+    typeof session === "string" && /^\d+$/.test(session) ? session : undefined,
+  );
   if (!ministry) notFound();
+  const questions = ministry.questions;
+  const count = (n: number) => pluralCount(m.questions.count, n);
 
   return (
     <>
@@ -45,6 +54,47 @@ export default async function MinistryPage(props: PageProps<"/ministries/[minist
         <p className="sub">{m.ministries.nobody}</p>
       )}
       {ministry.source && <SourceNote source={ministry.source} fetchedAt={m.source.councilFetchedAt} />}
+
+      <section className="figure">
+        <h2 className="section-title">{m.questions.ministryTitle}</h2>
+        {questions === null ? (
+          <p className="note">{m.questions.notLoadedYet}</p>
+        ) : questions.sessions.length === 0 ? (
+          <p className="note">{m.questions.ministryNone}</p>
+        ) : (
+          <>
+            <p className="note">{m.questions.ministryIntro}</p>
+            <ul className="sessions-picked">
+              {questions.sessions.map(({ session, answered }) => {
+                const label = format(m.questions.ministrySession, { session, questions: count(answered) });
+                return (
+                  <li key={session}>
+                    {session === questions.session ? (
+                      <strong aria-current="page">{label}</strong>
+                    ) : (
+                      <Link href={`/ministries/${ministry.slug}?session=${session}`}>{label}</Link>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {questions.session !== null && (
+              <>
+                <h3 className="listed">{format(m.questions.ministryListed, { session: questions.session })}</h3>
+                <QuestionList questions={questions.questions} ministry={false} />
+              </>
+            )}
+          </>
+        )}
+        {questions && (
+          <>
+            <p className="data-up-to">
+              {format(m.questions.dataUpTo, { date: formatShortDate(questions.data_up_to) })}
+            </p>
+            <SourceNote source={questions.source} fetchedAt={m.questions.fetchedAt} />
+          </>
+        )}
+      </section>
     </>
   );
 }

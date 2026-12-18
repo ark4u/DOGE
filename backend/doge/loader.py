@@ -15,7 +15,7 @@ import logging
 import os
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from itertools import pairwise
@@ -32,6 +32,7 @@ from doge.db import (
     LEADER_OF_THE_OPPOSITION,
     MEMBERS,
     MINISTERS,
+    QUESTIONS_SOURCES,
     SITTING_DAYS,
     SPEAKER,
     VACANT_CONSTITUENCIES,
@@ -48,6 +49,9 @@ from doge.db import (
     party_snapshot,
     person,
     photo,
+    question,
+    question_asker,
+    questions_source,
     record_source,
     sitting,
     sitting_day,
@@ -61,11 +65,13 @@ from doge.offices import (
     Period,
     held_periods,
     ministerial_offices,
+    ministry_key,
     period_start,
     prime_ministers_terms,
 )
-from doge.record import HeldOffice, held_offices, not_required_while
+from doge.record import QUESTIONS_NOT_WHILE, HeldOffice, held_offices, not_required_while
 from doge.sansad import (
+    AskedQuestion,
     AttendanceCode,
     AttendanceEntry,
     CouncilMinister,
@@ -75,6 +81,7 @@ from doge.sansad import (
     OfficeHolders,
     OfficePage,
     Position,
+    QuestionType,
     Rank,
     ReplayTransport,
     SavedResponse,
@@ -799,6 +806,209 @@ def _check_offices(codes: Mapping[int, Mapping[date, AttendanceCode]], offices: 
                 )  # fmt: skip
 
 
+def load_questions(engine: Engine, client: SourceClient) -> int:
+    """Replace the 18th Lok Sabha's Questions with those answered so far, each with every
+    Member who asked it, and return how many were loaded.
+
+    sansad.in names a Question's askers only as text, so askers are matched by their
+    official number instead: each Member's own list of Questions is read, by the number
+    the members step loaded, and a Question's askers are the Members whose lists include
+    it. A joint Question is in the list of each of its askers. Run the members step first,
+    the offices step to link each Question to its Ministry, and the sessions and
+    attendance steps to check Questions against the Sittings and the Members' times.
+
+    Where the lists disagree with each other, with the names a Question prints, with the
+    Sittings or with the Offices, the disagreement is reported and the lists are loaded as
+    they are. Every list is read and checked before anything is written, so one that
+    cannot be trusted fails loudly and leaves the Questions already loaded untouched.
+    """
+    with engine.connect() as connection:
+        members = connection.execute(
+            select(member.c.id, member.c.mpsno).where(member.c.lok_sabha == LOK_SABHA)
+        ).all()
+        ministries = {
+            ministry_key(row.name): row.id for row in connection.execute(select(ministry.c.id, ministry.c.name))
+        }
+        sittings = dict(
+            connection.execute(select(sitting.c.date, sitting.c.session).where(sitting.c.lok_sabha == LOK_SABHA)).all()
+        )
+        times = {
+            row.member_id: (row.first, row.last)
+            for row in connection.execute(
+                select(
+                    attendance.c.member_id,
+                    func.min(attendance.c.date).label("first"),
+                    func.max(attendance.c.date).label("last"),
+                ).group_by(attendance.c.member_id)
+            )
+        }
+        offices = held_offices(connection)
+    if not members:
+        log.warning("No Members are loaded, so no Questions are: run the members step first")
+        return 0
+    memberships: dict[int, list[int]] = {}
+    for row in members:
+        memberships.setdefault(row.mpsno, []).append(row.id)
+    lists = {mpsno: client.questions_asked_by(mpsno) for mpsno in sorted(memberships)}
+
+    found: dict[tuple[int, QuestionType, int], AskedQuestion] = {}
+    askers: dict[tuple[int, QuestionType, int], set[int]] = {}
+    fetched_at: dict[tuple[int, QuestionType, int], datetime] = {}
+    for mpsno, fetched in lists.items():
+        for key, times_listed in Counter(q.key for q in fetched.value).items():
+            if times_listed > 1:
+                log.warning(
+                    "LS %d's list gives %s Question %d of Session %d %d times",
+                    mpsno, key[1], key[2], key[0], times_listed,
+                )  # fmt: skip
+        for q in fetched.value:
+            known = found.setdefault(q.key, q)
+            if known != q and mpsno not in askers.get(q.key, set()):
+                log.warning(
+                    "%s Question %d of Session %d differs between the lists of its askers; the first is loaded: %r, %r",
+                    q.type, q.number, q.session, known, q,
+                )  # fmt: skip
+            askers.setdefault(q.key, set()).add(mpsno)
+            fetched_at[q.key] = min(fetched_at.get(q.key, fetched.fetched_at), fetched.fetched_at)
+
+    for mpsno, held in sorted(memberships.items()):
+        if len(held) > 1 and lists[mpsno].value:
+            log.warning(
+                "LS %d holds %d Memberships of the %dth Lok Sabha, and their list of Questions does not say which "
+                "a Question is for; they are left out of their Questions' askers",
+                mpsno, len(held), LOK_SABHA,
+            )  # fmt: skip
+    for key, q in sorted(found.items()):
+        if len(q.askers) != len(askers[key]):
+            log.warning(
+                "%s Question %d of Session %d names %d askers (%s), but %d Members' lists include it: LS %s",
+                q.type, q.number, q.session, len(q.askers), "; ".join(q.askers), len(askers[key]),
+                ", ".join(map(str, sorted(askers[key]))),
+            )  # fmt: skip
+    _check_question_ministries(found.values(), ministries)
+    _check_question_sittings(found.values(), sittings)
+    asked = [
+        (memberships[mpsno][0], mpsno, q)
+        for key, q in found.items()
+        for mpsno in sorted(askers[key])
+        if len(memberships[mpsno]) == 1
+    ]
+    _check_askers(asked, times, offices)
+
+    with engine.begin() as connection:
+        connection.execute(delete(question).where(question.c.lok_sabha == LOK_SABHA))
+        ids: dict[str, int] = {}
+        if found:
+            ids = dict(
+                connection.execute(
+                    insert(question).returning(question.c.slug, question.c.id),
+                    [
+                        {
+                            "lok_sabha": LOK_SABHA,
+                            "session": q.session,
+                            "type": q.type,
+                            "number": q.number,
+                            "slug": _question_slug(q.session, q.type, q.number),
+                            "answer_date": q.answer_date,
+                            "subject": q.subject,
+                            "ministry_id": ministries.get(ministry_key(q.ministry)),
+                            "ministry_as_given": q.ministry,
+                            "askers_as_given": list(q.askers),
+                            "pdf_url": q.pdf_url,
+                            "pdf_url_hindi": q.pdf_url_hindi,
+                            "fetched_at": fetched_at[key],
+                        }
+                        for key, q in sorted(found.items())
+                    ],
+                ).all()
+            )
+        if asked:
+            connection.execute(
+                insert(question_asker),
+                [
+                    {"question_id": ids[_question_slug(q.session, q.type, q.number)], "member_id": member_id}
+                    for member_id, _, q in asked
+                ],
+            )
+        connection.execute(delete(record_source).where(record_source.c.record_type.startswith(QUESTIONS_SOURCES)))
+        connection.execute(
+            insert(record_source),
+            [
+                {"record_type": questions_source(mpsno), "url": fetched.url, "fetched_at": fetched.fetched_at}
+                for mpsno, fetched in lists.items()
+            ],
+        )
+    return len(found)
+
+
+def _question_slug(session: int, kind: QuestionType, number: int) -> str:
+    """A Question's address: its Session, type and number, "8-unstarred-2643"."""
+    return f"{session}-{kind.lower()}-{number}"
+
+
+def _check_question_ministries(questions: Iterable[AskedQuestion], ministries: Mapping[str, int]) -> None:
+    """Reports the Ministries Questions are put to that no Office names, which are shown as
+    the Questions write them, unlinked: a Ministry's name is never guessed."""
+    if not ministries:
+        log.warning("No Ministries are loaded, so no Question is linked to its Ministry: run the offices step first")
+        return
+    unlinked = Counter(q.ministry for q in questions if ministry_key(q.ministry) not in ministries)
+    for name, count in sorted(unlinked.items()):
+        log.warning(
+            "%d Questions are put to %r, which no Office loaded names; they are not linked to a Ministry", count, name
+        )
+
+
+def _check_question_sittings(questions: Iterable[AskedQuestion], sittings: Mapping[date, int]) -> None:
+    """Reports Questions answered on a day that is not a loaded Sitting, or that their
+    Session does not hold."""
+    if not sittings:
+        log.info("No Sittings are loaded, so Questions' answer dates are not checked against them")
+        return
+    by_day = Counter((q.answer_date, q.session) for q in questions)
+    for (day, session), count in sorted(by_day.items()):
+        if day not in sittings:
+            log.warning(
+                "%d Questions of Session %d are answered on %s, which is not a Sitting by its debates",
+                count, session, day,
+            )  # fmt: skip
+        elif sittings[day] != session:
+            log.warning(
+                "%d Questions of Session %d are answered on %s, a Sitting of Session %d",
+                count, session, day, sittings[day],
+            )  # fmt: skip
+
+
+def _check_askers(
+    asked: Iterable[tuple[int, int, AskedQuestion]],
+    times: Mapping[int, tuple[date, date]],
+    offices: Mapping[int, list[HeldOffice]],
+) -> None:
+    """Reports Members named on Questions answered outside their time in the House, or
+    while they held an Office whose holders ask no Questions. They are loaded as given."""
+    outside: dict[int, list[date]] = {}
+    in_office: dict[tuple[int, HeldOffice], list[date]] = {}
+    for member_id, mpsno, q in asked:
+        time = times.get(member_id)
+        if time and not time[0] <= q.answer_date <= time[1]:
+            outside.setdefault(mpsno, []).append(q.answer_date)
+        for o in offices.get(mpsno, []):
+            if o.kind in QUESTIONS_NOT_WHILE and o.covers(q.answer_date):
+                in_office.setdefault((mpsno, o), []).append(q.answer_date)
+    if not times:
+        log.info("No Attendance is loaded, so askers are not checked against their time in the House")
+    for mpsno, days in sorted(outside.items()):
+        log.warning(
+            "LS %d is named on %d Questions answered outside their time in the House, %s to %s",
+            mpsno, len(days), min(days), max(days),
+        )  # fmt: skip
+    for (mpsno, o), days in sorted(in_office.items(), key=lambda item: item[0][0]):
+        log.warning(
+            "LS %d is named on %d Questions answered while %s, %s to %s",
+            mpsno, len(days), o.level or o.kind, min(days), max(days),
+        )  # fmt: skip
+
+
 # Our copy of a photo is fetched again once it is this old, in case sansad.in has
 # replaced the photo at the same address.
 PHOTO_REFRESH = timedelta(days=30)
@@ -879,6 +1089,7 @@ STEPS: dict[str, tuple[Callable[[Engine, SourceClient], int], str]] = {
     "members": (load_members, "sitting Members of the 18th Lok Sabha"),
     "offices": (load_offices, "Offices held during the 18th Lok Sabha"),
     "attendance": (load_attendance, "Attendance entries for the 18th Lok Sabha's Sittings"),
+    "questions": (load_questions, "Questions answered in the 18th Lok Sabha"),
     "photos": (load_photos, "new official photos"),
 }
 
