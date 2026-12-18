@@ -27,6 +27,8 @@ from doge.sansad import ReplayTransport, SavedResponse, SourceClient
 FIXTURES = Path(__file__).parent / "fixtures"
 MEMBERS = "members-2026-12-18.json"
 VACANT = "vacant-constituencies-2026-12-18.json"
+# A stand-in for Mani A's (5814) official photo.
+PHOTO = "photo-5814-stand-in.json"
 COUNCIL = "council-of-ministers-2026-12-18.json"
 # Every Person's position history the offices step reads, in one file.
 POSITIONS = "positions-held-2026-12-18.json"
@@ -41,6 +43,19 @@ def at(text: str) -> FixedClock:
 def saved(name: str) -> SavedResponse:
     """A fresh copy of a saved response, safe to edit in the test that uses it."""
     return SavedResponse.from_json(json.loads((FIXTURES / name).read_text()))
+
+
+def entry(members: SavedResponse, mpsno: int) -> dict[str, Any]:
+    """A Member's entry in the saved Member list."""
+    entries: list[dict[str, Any]] = members.body["membersDtoList"]
+    return next(e for e in entries if e["mpsno"] == mpsno)
+
+
+def only(members: SavedResponse, *mpsnos: int) -> SavedResponse:
+    """The Member list with only these Members in it."""
+    members.body["membersDtoList"] = [entry(members, mpsno) for mpsno in mpsnos]
+    members.body["metaDatasDto"]["totalElements"] = len(mpsnos)
+    return members
 
 
 def saved_offices() -> list[SavedResponse]:

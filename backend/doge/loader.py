@@ -65,6 +65,7 @@ from doge.sansad import (
     OfficeHolders,
     OfficePage,
     Position,
+    Rank,
     ReplayTransport,
     SavedResponse,
     SessionDates,
@@ -280,10 +281,10 @@ OFFICE_PAGES: Mapping[OfficeKind, tuple[OfficePage, str]] = {
 }
 
 # The levels a Minister's rank in the Council of Ministers list can stand for.
-RANK_LEVELS: Mapping[str, frozenset[MinisterLevel]] = {
-    "Prime Minister": frozenset({MinisterLevel.PRIME_MINISTER}),
-    "Cabinet Minister": frozenset({MinisterLevel.CABINET_MINISTER}),
-    "Minister of State": frozenset(
+RANK_LEVELS: Mapping[Rank, frozenset[MinisterLevel]] = {
+    Rank.PRIME_MINISTER: frozenset({MinisterLevel.PRIME_MINISTER}),
+    Rank.CABINET_MINISTER: frozenset({MinisterLevel.CABINET_MINISTER}),
+    Rank.MINISTER_OF_STATE: frozenset(
         {MinisterLevel.MINISTER_OF_STATE_INDEPENDENT_CHARGE, MinisterLevel.MINISTER_OF_STATE}
     ),
 }
@@ -318,8 +319,13 @@ def load_offices(engine: Engine, client: SourceClient) -> int:
     cannot be trusted fails loudly and leaves the Offices already loaded untouched.
     """
     council = client.council_of_ministers()
-    pages = {kind: client.office_holders(page) for kind, (page, _) in OFFICE_PAGES.items()}
     ministers = {(m.house, m.number): m for m in council.value}
+    # Each Prime Minister's term brings a new Council, which is how an old Office left
+    # open in a history is known to be over. Without the terms, nothing can be trusted.
+    prime_minister = next((key for key, m in ministers.items() if m.rank is Rank.PRIME_MINISTER), None)
+    if prime_minister is None:
+        raise ShapeChanged(council.url, "the Council of Ministers list names no Prime Minister")
+    pages = {kind: client.office_holders(page) for kind, (page, _) in OFFICE_PAGES.items()}
     with engine.connect() as connection:
         earlier = connection.execute(
             select(person.c.mpsno, person.c.rs_mpsno)
@@ -334,11 +340,10 @@ def load_offices(engine: Engine, client: SourceClient) -> int:
         | {(House.LOK_SABHA, ls) if ls is not None else (House.RAJYA_SABHA, rs) for ls, rs in earlier}
     )
     histories = {holder: client.positions_held(*holder) for holder in holders}
+    terms = prime_ministers_terms(_pairs(histories[prime_minister].value))
+    if not terms:
+        raise ShapeChanged(histories[prime_minister].url, "the Prime Minister's position history gives no term")
 
-    prime_minister = next((key for key, m in ministers.items() if m.rank == "Prime Minister"), None)
-    if prime_minister is None:
-        log.warning("The Council of Ministers list names no Prime Minister")
-    terms = prime_ministers_terms(_pairs(histories[prime_minister].value)) if prime_minister else []
     offices = [o for holder, fetched in histories.items() for o in _ministerial(holder, ministers, fetched, terms)]
     offices += [o for kind, fetched in pages.items() for o in _office_holders(kind, fetched)]
     for holder in sorted({o.holder for o in offices if o.holder[0] is House.LOK_SABHA and o.holder[1] not in members}):
@@ -420,7 +425,7 @@ def _ministerial(
             log.warning(
                 "%s is not in the Council of Ministers list, but their position history gives no end to their "
                 "Office as %s since %s; it is left out until an end date is published",
-                who, o.portfolio.level, o.period.first,
+                who, o.appointment.level, o.period.first,
             )  # fmt: skip
         found = [o for o in found if o.period.last is not None]
     elif minister is not None and not current:
@@ -431,19 +436,19 @@ def _ministerial(
         )  # fmt: skip
     elif minister is not None:
         for o in current:
-            if o.portfolio.level not in RANK_LEVELS[minister.rank]:
+            if o.appointment.level not in RANK_LEVELS[minister.rank]:
                 log.warning(
                     "%s (%s) is a %s in the Council of Ministers list, but their position history makes them %s; "
                     "the position history is loaded",
-                    who, minister.name, minister.rank, o.portfolio.level,
+                    who, minister.name, minister.rank, o.appointment.level,
                 )  # fmt: skip
     return [
         _Office(
             holder,
             OfficeKind.MINISTER,
-            o.portfolio.level,
+            o.appointment.level,
             o.period,
-            o.portfolio.ministries,
+            o.appointment.ministries,
             profile_url(*holder),
             fetched.fetched_at,
         )
@@ -458,7 +463,11 @@ def _office_holders(kind: OfficeKind, fetched: Fetched[OfficeHolders]) -> list[_
             if holder in fetched.value.present:
                 log.info("%s: no present holder: %s", kind, holder.remarks or "the page names none")
             continue
-        read = held_periods(holder.period, FIRST_SITTING)
+        # The Speaker of a dissolved House stays in office "until immediately before the
+        # first meeting" of the next (Constitution, art. 94); the others, who must be
+        # Members, leave with the dissolution. So a term that ends on the day the 18th
+        # Lok Sabha first sat belonged to the 17th.
+        read = held_periods(holder.period, FIRST_SITTING + timedelta(days=1))
         for doubt in read.doubts:
             log.warning(
                 "%s %s (%s %d): %s, so it is left out: %r",

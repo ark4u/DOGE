@@ -488,7 +488,7 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
         if house is House.LOK_SABHA:
             source = Source(credit=CREDIT, url=profile, fetched_at=listed_at.astimezone(IST)) if listed_at else None
         else:
-            source = Source(credit=CREDIT, url=COUNCIL_PAGE, fetched_at=council.fetched_at) if council else None
+            source = _council(council)
         return Person(
             slug=_person_slug(row.mpsno, row.rs_mpsno, row.name),
             name=row.name,
@@ -676,8 +676,11 @@ def _person_named(slug: str) -> ColumnElement[bool]:
     return person.c.rs_mpsno == number if match.group(1) else person.c.mpsno == number
 
 
-def _credit(url: str) -> str:
-    return RAJYA_SABHA_CREDIT if url.startswith(f"{SANSAD}/rs/") else CREDIT
+def _office_source(row: Any) -> Source:
+    """The page an Office's dates come from: a position history on the Member's or
+    Minister's profile, credited to their own House, or one of the Lok Sabha's pages."""
+    credit = RAJYA_SABHA_CREDIT if row.source_url.startswith(f"{SANSAD}/rs/") else CREDIT
+    return Source(credit=credit, url=row.source_url, fetched_at=row.fetched_at.astimezone(IST))
 
 
 def _offices(connection: Connection, person_id: int) -> list[Office]:
@@ -693,7 +696,7 @@ def _offices(connection: Connection, person_id: int) -> list[Office]:
             ministries=ministries.get(row.id, []),
             first_date=row.first_date,
             last_date=row.last_date,
-            source=Source(credit=_credit(row.source_url), url=row.source_url, fetched_at=row.fetched_at.astimezone(IST)),
+            source=_office_source(row),
         )
         for row in rows
     ]
@@ -745,7 +748,7 @@ def _holders(connection: Connection, day: dt.date, ministry_id: int | None = Non
                 person=PersonBrief(slug=_person_slug(row.mpsno, row.rs_mpsno, row.name), name=row.name),
                 level=row.level,
                 first_date=row.first_date,
-                source=Source(credit=_credit(row.source_url), url=row.source_url, fetched_at=row.fetched_at.astimezone(IST)),
+                source=_office_source(row),
             )
         )
     return holders

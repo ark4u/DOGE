@@ -166,6 +166,11 @@ office = Table(
     Column("last_date", Date),
     Column("source_url", Text, nullable=False),
     Column("fetched_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint(
+        "kind IN ('minister', 'speaker', 'deputy_speaker', 'leader_of_the_opposition')", name="office_kind"
+    ),
+    CheckConstraint("(kind = 'minister') = (level IS NOT NULL)", name="office_level"),
+    CheckConstraint("last_date IS NULL OR last_date >= first_date", name="office_dates"),
 )
 
 office_ministry = Table(

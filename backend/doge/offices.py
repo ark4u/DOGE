@@ -60,8 +60,8 @@ class Period:
 
 
 @dataclass(frozen=True)
-class Portfolio:
-    """A Minister's level and the Ministries they hold at that level."""
+class Appointment:
+    """A Minister's appointment at one level, and the Ministries it is for."""
 
     level: MinisterLevel
     ministries: tuple[Ministry, ...]
@@ -70,7 +70,7 @@ class Portfolio:
 @dataclass(frozen=True)
 class MinisterialOffice:
     period: Period
-    portfolio: Portfolio
+    appointment: Appointment
 
 
 @dataclass(frozen=True)
@@ -101,7 +101,7 @@ def ministerial_offices(
     offices: list[MinisterialOffice] = []
     doubts: list[Doubt] = []
     for period_text, position in history:
-        found = portfolios(position)
+        found = appointments(position)
         if not found:
             continue
         for span in _spans(period_text) or [_Span(None, None, None)]:
@@ -118,8 +118,8 @@ def ministerial_offices(
             elif span.period.last is None and ended_by:
                 doubts.append(Doubt(period_text, position, "it is left open, but a later Prime Minister's term began"))
             else:
-                for portfolio in found:
-                    if (office := MinisterialOffice(span.period, portfolio)) not in offices:
+                for appointment in found:
+                    if (office := MinisterialOffice(span.period, appointment)) not in offices:
                         offices.append(office)
     return Read(offices, doubts)
 
@@ -130,7 +130,7 @@ def prime_ministers_terms(history: Iterable[tuple[str, str]]) -> list[date]:
         {
             span.period.first
             for period, position in history
-            if any(p.level is MinisterLevel.PRIME_MINISTER for p in portfolios(position))
+            if any(p.level is MinisterLevel.PRIME_MINISTER for p in appointments(position))
             for span in _spans(period)
             if span.period
         }
@@ -161,14 +161,14 @@ _LEVELS: Sequence[tuple[re.Pattern[str], MinisterLevel]] = [
     (re.compile(r"(?:union )?(?:cabinet )?minister(?:\s+of\s+|,\s*)(.+)"), MinisterLevel.CABINET_MINISTER),
 ]  # fmt: skip
 _PRIME_MINISTER = re.compile(r"prime minister(?: of india)?(?:\s+and also in-charge of\s*:?\s*(.*))?")
-# Between two portfolios: a semicolon, or "and" before the next Minister.
-_PORTFOLIOS = re.compile(r";|\s+and\s+(?=(?:union\s+)?(?:cabinet\s+)?minister\b)", re.I)
+# Between two appointments: a semicolon, or "and" before the next Minister.
+_APPOINTMENTS = re.compile(r";|\s+and\s+(?=(?:union\s+)?(?:cabinet\s+)?minister\b)", re.I)
 _UNIT = re.compile(r"(?:the\s+)?((?:ministry|department) of .+|.+ office)")
 # Words that mark a state government's Office, not the Union's.
 _STATE = re.compile(r"\b(?:govt|government of|chief minister|legislative|pwd)\b")
 
 
-def portfolios(position: str) -> list[Portfolio]:
+def appointments(position: str) -> list[Appointment]:
     """The Union ministerial levels and Ministries a position names, in the order it
     names them; none if it is not a Union Minister's position. The Prime Minister's
     "also in-charge of" list gives Ministries and departments at the Prime Minister's
@@ -176,7 +176,7 @@ def portfolios(position: str) -> list[Portfolio]:
     text = " ".join(re.sub(r"<[^>]+>", " ", position).replace("’", "'").split()).strip(" .")
     found: dict[MinisterLevel, list[Ministry]] = {}
     in_charge = False
-    for clause in _PORTFOLIOS.split(text):
+    for clause in _APPOINTMENTS.split(text):
         clause = re.sub(r"^and\s+", "", clause.strip(" .:,"), flags=re.I)
         lower = clause.lower()
         if not clause or _STATE.search(lower):
@@ -193,7 +193,7 @@ def portfolios(position: str) -> list[Portfolio]:
         else:
             if in_charge:
                 _add(found[MinisterLevel.PRIME_MINISTER], _ministry(clause))
-    return [Portfolio(level, tuple(ministries)) for level, ministries in found.items()]
+    return [Appointment(level, tuple(ministries)) for level, ministries in found.items()]
 
 
 def _ministry(unit: str, bare_is_ministry: bool = False) -> Ministry | None:

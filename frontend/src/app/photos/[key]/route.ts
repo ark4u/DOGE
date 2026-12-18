@@ -1,11 +1,11 @@
 // Our own copy of a Person's official photo (ADR 0004), passed on from the read API,
-// which the browser cannot reach. The key is their Lok Sabha number, or "rs-" and their
-// Rajya Sabha number for a Minister who sits in the Rajya Sabha.
+// which the browser cannot reach. The key is a Person's address ("4022-d-purandeswari",
+// "rs-2288-nirmala-sitharaman") or the number it begins with.
 import { apiUrl } from "@/lib/api";
 
 export async function GET(_request: Request, ctx: RouteContext<"/photos/[key]">) {
   const { key } = await ctx.params;
-  if (!/^(rs-)?\d+$/.test(key)) {
+  if (!/^(rs-)?\d+(-[a-z0-9-]+)?$/.test(key)) {
     return new Response(null, { status: 404 });
   }
   const photo = await fetch(`${apiUrl()}/people/${key}/photo`);

@@ -4,9 +4,11 @@ and the House average beside it (ADR 0002).
 Some figures do not apply to some Offices: a Minister asks no Questions, and the
 Speaker joins no debates. While a Member holds such an Office, the figure is "not
 applicable while <Office>" rather than zero. Every figure in the Record uses these
-two functions, naming the kinds of Office it does not apply to:
+two functions, naming the kinds of Office it does not apply to, with each Member's
+Offices from `held_offices`:
 
-    measured = measure_over(member_sittings, held_offices, not_while={OfficeKind.MINISTER})
+    offices = held_offices(connection).get(mpsno, [])
+    measured = measure_over(member_sittings, offices, not_while={OfficeKind.MINISTER})
     signed = count(s for s in measured.sittings if ...)   # only the Sittings it applies to
     shown_as = measured.not_applicable                    # "not applicable while ..."
 
@@ -20,6 +22,9 @@ from dataclasses import dataclass
 from datetime import date
 from statistics import fmean
 
+from sqlalchemy import Connection, select
+
+from doge.db import office, person
 from doge.offices import MinisterLevel, OfficeKind
 
 
@@ -35,6 +40,23 @@ class HeldOffice:
 
     def covers(self, day: date) -> bool:
         return self.first_date <= day and (self.last_date is None or day <= self.last_date)
+
+
+def held_offices(connection: Connection) -> dict[int, list[HeldOffice]]:
+    """The Offices loaded for each Member of the Lok Sabha, by their Lok Sabha number,
+    earliest first. A Member who holds none is not in it."""
+    rows = connection.execute(
+        select(person.c.mpsno, office.c.kind, office.c.level, office.c.first_date, office.c.last_date)
+        .select_from(office)
+        .join(person, person.c.id == office.c.person_id)
+        .where(person.c.mpsno.is_not(None))
+        .order_by(person.c.mpsno, office.c.first_date, office.c.kind)
+    )
+    held: dict[int, list[HeldOffice]] = {}
+    for row in rows:
+        level = MinisterLevel(row.level) if row.level else None
+        held.setdefault(row.mpsno, []).append(HeldOffice(OfficeKind(row.kind), level, row.first_date, row.last_date))
+    return held
 
 
 @dataclass(frozen=True)

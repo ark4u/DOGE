@@ -4,7 +4,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
-import { findPerson, type Person } from "@/lib/api";
+import { findPerson } from "@/lib/api";
 import { format, getMessages, ordinal } from "@/lib/messages";
 import { Formatted } from "../../Formatted";
 import { Offices } from "../../Offices";
@@ -12,11 +12,6 @@ import { Photo } from "../../Photo";
 import { SourceNote } from "../../SourceNote";
 
 const m = getMessages();
-
-/** "4022-d-purandeswari" → "4022"; "rs-2288-nirmala-sitharaman" → "rs-2288". */
-function photoKey(person: Person): string {
-  return person.slug.replace(/^((?:rs-)?\d+).*$/, "$1");
-}
 
 export async function generateMetadata(props: PageProps<"/people/[person]">): Promise<Metadata> {
   const person = await findPerson((await props.params).person);
@@ -34,7 +29,7 @@ export default async function PersonPage(props: PageProps<"/people/[person]">) {
   return (
     <>
       <div className="entry">
-        <Photo photoKey={photoKey(person)} name={person.name} photo={person.photo} />
+        <Photo photoKey={person.slug} name={person.name} photo={person.photo} />
         <div>
           <h1 className="title">{person.name}</h1>
           {rajyaSabha && <p className="mp-for">{m.person.rajyaSabha}</p>}

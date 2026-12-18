@@ -5,7 +5,7 @@ import { Formatted } from "./Formatted";
 
 const m = getMessages();
 
-/** `photoKey` is the Person's Lok Sabha number, or "rs-" and their Rajya Sabha number. */
+/** `photoKey` is the Person's address, or the number it begins with: see the /photos route. */
 export function Photo({ photoKey, name, photo }: { photoKey: string; name: string; photo: Source | null }) {
   return (
     <figure className="photo">

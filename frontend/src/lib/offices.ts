@@ -23,7 +23,8 @@ export function officePeriod(office: Pick<Office, "first_date" | "last_date">): 
 }
 
 /** What a figure shows for a period it does not apply, in place of zero: "Not applicable
- * while Speaker". The read API leaves those periods out of the House average. */
+ * while Speaker". The figure leaves those periods out, and the House average leaves out
+ * a Member it never applies to (backend/doge/record.py). */
 export function notApplicable(office: Pick<Office, "kind" | "level">): string {
   return format(m.record.notApplicable, { office: officeTitle(office) });
 }

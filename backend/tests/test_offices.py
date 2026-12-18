@@ -16,15 +16,13 @@ from doge.api import create_app
 from doge.clock import FixedClock
 from doge.db import office
 from doge.loader import load_members, load_offices, load_photos
-from doge.offices import MinisterLevel, OfficeKind
-from doge.record import HeldOffice, measure_over
+from doge.offices import OfficeKind
+from doge.record import held_offices, measure_over
 from doge.sansad import SavedResponse, ShapeChanged
-from tests.conftest import COUNCIL, FETCHED, MEMBERS, VACANT, Site, at, saved, saved_offices
-from tests.test_member_loads import PHOTO, only
+from tests.conftest import COUNCIL, FETCHED, MEMBERS, PHOTO, VACANT, Site, at, entry, only, saved, saved_offices
 
 LUCKNOW = "/members/4268-lucknow-uttar-pradesh"  # Rajnath Singh
 KOTA = "/members/4716-kota-rajasthan"  # Om Birla
-RAJAHMUNDRY = "/members/4022-rajahmundry-andhra-pradesh"  # D. Purandeswari
 SAMBALPUR = "/members/3999-sambalpur-odisha"  # Dharmendra Pradhan
 SITHARAMAN = "/people/rs-2288-nirmala-sitharaman"
 RS_PHOTO = "photo-rs-2288-stand-in.json"
@@ -111,7 +109,8 @@ def test_the_speaker_and_the_leader_of_the_opposition_come_from_their_pages(engi
     site = with_offices(engine)
     speaker_page = "https://sansad.in/ls/about/speaker"
 
-    # The page gives both of Om Birla's terms; the first ran until the 18th Lok Sabha first sat.
+    # The page also gives Om Birla's 17th Lok Sabha term, "19 June 2019 - 24 June 2024":
+    # it ended as the 18th first sat (Constitution, art. 94), so it is not one of its Offices.
     assert site.get(KOTA, FETCHED)["offices"] == [
         {
             "kind": "speaker",
@@ -119,14 +118,6 @@ def test_the_speaker_and_the_leader_of_the_opposition_come_from_their_pages(engi
             "ministries": [],
             "first_date": "2024-06-26",
             "last_date": None,
-            "source": source(speaker_page),
-        },
-        {
-            "kind": "speaker",
-            "level": None,
-            "ministries": [],
-            "first_date": "2019-06-19",
-            "last_date": "2024-06-24",
             "source": source(speaker_page),
         },
     ]
@@ -273,55 +264,91 @@ def test_a_person_page_gathers_their_memberships_and_offices(engine: Engine) -> 
         site.get(missing, FETCHED, status=404)
 
 
-def test_a_member_who_becomes_a_minister_partway_through_the_term(engine: Engine) -> None:
-    site = with_offices(engine)
+# A made-up Member, standing in a vacant seat, so that no real person is given an Office
+# they never held: no Member of the 18th Lok Sabha became a Minister partway through it.
+MADE_UP = 99999
+MADE_UP_PAGE = "/members/99999-basirhat-west-bengal"
+MADE_UP_HISTORY = "https://sansad.in/api_ls/member/positionHeld?mpCode=99999"
 
-    # As if, on 5 Jan 2027, D. Purandeswari joined the Council as a Minister of State
-    # in the Ministry of Tourism, and Sanjay Seth left it. Neither happened: these
-    # edits exist only in this test.
-    reshuffle = at("2027-01-05 10:00")
-    entries: list[dict[str, Any]] = answer(site, "getInCouncilOfMinisters").body
-    leaving = council_entry(site, 5117)
-    entries.remove(leaving)
-    photo_url = "https://sansad.in/getFile/lsapps/mpimage/photo/4022.jpg?source=lsapps"
-    entries.append(leaving | {"mpsno": 4022, "fullName": "Smt. D. Purandeswari", "photoUrl": photo_url})
-    answer(site, "mpCode=4022").body.insert(
-        0, {"period": "05-Jan-2027 - ", "positionHeld": "Union Minister of State in the Ministry of Tourism"}
+
+def with_made_up_member(engine: Engine) -> Site:
+    """The saved answers with a made-up Member for Basirhat, which is really vacant, and
+    their position history; loaded at FETCHED, when they hold no Office."""
+    members, vacant = saved(MEMBERS), saved(VACANT)
+    made_up = entry(members, 5814) | {
+        "mpsno": MADE_UP,
+        "initial": None,
+        "firstName": "Made-up",
+        "lastName": "Member",
+        "mpFirstLastName": "Made-up Member",
+        "mpLastFirstName": "Member, Made-up",
+        "stateName": "West Bengal",
+        "constName": "Basirhat",
+        "imageUrl": None,
+    }
+    members.body["membersDtoList"].append(made_up)
+    members.body["metaDatasDto"]["totalElements"] += 1
+    vacant.body[:] = [v for v in vacant.body if v["constituency"] != "Basirhat"]
+    history = SavedResponse(
+        MADE_UP_HISTORY, FETCHED.now(), 200, body=[{"period": "June 2024", "positionHeld": "Elected to 18th Lok Sabha"}]
     )
-    answer(site, "mpCode=5117").body[0]["period"] = "09-Jun-2024 - 04-Jan-2027"
-    load_offices(engine, site.client(reshuffle))
+    site = Site(engine, members, vacant, *saved_offices(), history)
+    load_members(engine, site.client(FETCHED))
+    load_offices(engine, site.client(FETCHED))
+    return site
 
-    offices = site.get(RAJAHMUNDRY, reshuffle)["offices"]
-    assert offices == [
+
+def test_a_member_who_becomes_a_minister_partway_through_the_term(engine: Engine) -> None:
+    site = with_made_up_member(engine)
+    assert site.get(MADE_UP_PAGE, FETCHED)["offices"] == []
+
+    # On 5 Jan 2027 the Council of Ministers list names them a Minister of State, and
+    # their history gives the Ministry and the day.
+    joined = at("2027-01-05 10:00")
+    council: list[dict[str, Any]] = answer(site, "getInCouncilOfMinisters").body
+    council.append(council_entry(site, 5552) | {"mpsno": MADE_UP, "fullName": "Made-up Member", "photoUrl": None})
+    history: list[dict[str, Any]] = answer(site, MADE_UP_HISTORY).body
+    history.insert(0, {"period": "05-Jan-2027 - ", "positionHeld": "Union Minister of State in the Ministry of Tourism"})
+    load_offices(engine, site.client(joined))
+
+    tourism = {"slug": "tourism", "name": "Ministry of Tourism"}
+    assert site.get(MADE_UP_PAGE, joined)["offices"] == [
         {
             "kind": "minister",
             "level": "minister_of_state",
-            "ministries": [{"slug": "tourism", "name": "Ministry of Tourism"}],
+            "ministries": [tourism],
             "first_date": "2027-01-05",
             "last_date": None,
-            "source": source(history_page(4022), reshuffle),
+            "source": source(history_page(MADE_UP), joined),
         }
     ]
-    assert [o["last_date"] for o in site.get("/members/5117-ranchi-jharkhand", reshuffle)["offices"]] == ["2027-01-04"]
-    # Each Ministry page names who answers for it on the day.
-    tourism = [m["person"]["name"] for m in site.get("/ministries/tourism", reshuffle)["ministers"]]
-    assert tourism == ["Gajendra Singh Shekhawat", "D. Purandeswari", "Suresh Gopi"]
-    defence = [m["person"]["name"] for m in site.get("/ministries/defence", reshuffle)["ministers"]]
-    assert defence == ["Rajnath Singh"]
-    before = at("2027-01-04 10:00")
-    assert [m["person"]["name"] for m in site.get("/ministries/defence", before)["ministers"]] == [
-        "Rajnath Singh",
-        "Sanjay Seth",
+    assert names(site.get("/ministries/tourism", joined)) == ["Gajendra Singh Shekhawat", "Made-up Member", "Suresh Gopi"]
+    assert "Made-up Member" not in names(site.get("/ministries/tourism", at("2027-01-04 10:00")))
+
+    # On 1 Mar 2027 they are gone from the list, and their history closes the Office.
+    left = at("2027-03-01 10:00")
+    council.remove(council_entry(site, MADE_UP))
+    history[0]["period"] = "05-Jan-2027 - 28-Feb-2027"
+    load_offices(engine, site.client(left))
+
+    assert [(o["first_date"], o["last_date"]) for o in site.get(MADE_UP_PAGE, left)["offices"]] == [
+        ("2027-01-05", "2027-02-28")
     ]
-    # A figure that does not apply to Ministers is measured over her Sittings before then.
-    held = [
-        HeldOffice(OfficeKind(o["kind"]), MinisterLevel(o["level"]), date.fromisoformat(o["first_date"]), None)
-        for o in offices
+    assert "Made-up Member" not in names(site.get("/ministries/tourism", left))
+    # A figure that does not apply to Ministers is measured over their Sittings outside it.
+    with engine.connect() as connection:
+        offices = held_offices(connection)[MADE_UP]
+    sittings = [date(2026, 12, 1), date(2027, 2, 1), date(2027, 3, 10)]
+    measured = measure_over(sittings, offices, not_while={OfficeKind.MINISTER})
+    assert measured.sittings == (date(2026, 12, 1), date(2027, 3, 10))
+    assert [(n.office.first_date, n.sittings) for n in measured.not_applicable] == [
+        (date(2027, 1, 5), (date(2027, 2, 1),))
     ]
-    sittings = [date(2026, 12, 1), date(2026, 12, 18), date(2027, 2, 1)]
-    measured = measure_over(sittings, held, not_while={OfficeKind.MINISTER})
-    assert measured.sittings == (date(2026, 12, 1), date(2026, 12, 18))
-    assert [n.sittings for n in measured.not_applicable] == [(date(2027, 2, 1),)]
+
+
+def names(ministry: dict[str, Any]) -> list[str]:
+    """The names of a Ministry's Ministers, as its page lists them."""
+    return [m["person"]["name"] for m in ministry["ministers"]]
 
 
 def test_an_answer_that_cannot_be_trusted_leaves_the_offices_loaded(engine: Engine) -> None:
@@ -331,5 +358,12 @@ def test_an_answer_that_cannot_be_trusted_leaves_the_offices_loaded(engine: Engi
     council_entry(site, 4268)["position"] = "Deputy Prime Minister"
     with pytest.raises(ShapeChanged, match="Deputy Prime Minister"):
         load_offices(engine, site.client(at("2026-12-19 06:00")))
+    assert site.get(LUCKNOW, FETCHED)["offices"] == before
 
+    # Without the Prime Minister, whose terms tell which old Offices are over, nothing is read.
+    council_entry(site, 4268)["position"] = "Cabinet Minister"
+    entries: list[dict[str, Any]] = answer(site, "getInCouncilOfMinisters").body
+    entries.remove(council_entry(site, 4589))
+    with pytest.raises(ShapeChanged, match="names no Prime Minister"):
+        load_offices(engine, site.client(at("2026-12-19 06:00")))
     assert site.get(LUCKNOW, FETCHED)["offices"] == before

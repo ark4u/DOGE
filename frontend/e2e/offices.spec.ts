@@ -38,7 +38,7 @@ test("A Member's page lists the Offices they hold, with dates and source", async
   await page.getByRole("link", { name: "Om Birla" }).click();
 
   await expect(page.getByRole("heading", { level: 2, name: "Offices" })).toBeVisible();
-  const speaker = page.getByRole("listitem").filter({ hasText: "Speaker" }).first();
+  const speaker = page.getByRole("listitem").filter({ hasText: "Speaker" });
   await expect(speaker).toContainText("Since 26 Jun 2024");
   await expect(speaker.getByRole("link", { name: /Source: Lok Sabha Secretariat/ })).toHaveAttribute(
     "href",

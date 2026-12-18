@@ -33,7 +33,6 @@ import httpx2
 
 from doge import LOK_SABHA
 from doge.clock import Clock
-from doge.search import TITLES
 
 SANSAD = "https://sansad.in"
 USER_AGENT = "DOGE/0.1 (+https://github.com/ark4u/DOGE; non-commercial civic record of the Lok Sabha)"
@@ -188,9 +187,19 @@ class House(StrEnum):
     RAJYA_SABHA = "RS"
 
 
-# The ranks the Council of Ministers list gives. It does not tell a Minister of State
-# (Independent Charge) from a Minister of State; their position history does.
-MINISTER_RANKS = frozenset({"Prime Minister", "Cabinet Minister", "Minister of State"})
+class Rank(StrEnum):
+    """The ranks the Council of Ministers list gives. It does not tell a Minister of State
+    (Independent Charge) from a Minister of State; their position history does."""
+
+    PRIME_MINISTER = "Prime Minister"
+    CABINET_MINISTER = "Cabinet Minister"
+    MINISTER_OF_STATE = "Minister of State"
+
+
+# Titles sansad.in writes before names. A search may leave them out or add them.
+TITLES = frozenset(
+    {"shri", "sri", "smt", "shrimati", "dr", "prof", "adv", "ms", "mr", "mrs", "km", "kumari", "thiru", "com"}
+)
 
 
 @dataclass(frozen=True)
@@ -201,7 +210,7 @@ class CouncilMinister:
     house: House
     number: int
     name: str
-    rank: str
+    rank: Rank
     photo_url: str | None
 
 
@@ -352,11 +361,7 @@ class SourceClient:
     def office_holders(self, page: OfficePage) -> Fetched[OfficeHolders]:
         """The present and former holders of an Office, from the data of its Lok Sabha page."""
         fetched = self._fetch(page.url, partial(_cut_down_page, keep=OFFICE_PAGE_FIELDS))
-        match = _PAGE_DATA.search(fetched.value)
-        try:
-            data = json.loads(match.group(1)) if match else None
-        except ValueError:
-            data = None
+        data = _page_data(fetched.value)
         if data is None:
             raise ShapeChanged(page.url, "the page carries no page data")
         return Fetched(page.url, fetched.fetched_at, _parse_office_holders(page.url, data))
@@ -413,15 +418,20 @@ def _cut_down(body: bytes, keep: frozenset[str]) -> bytes:
 _PAGE_DATA = re.compile(rb'<script id="__NEXT_DATA__" type="application/json"[^>]*>(.*?)</script>', re.S)
 
 
+def _page_data(body: bytes) -> Any:
+    """The JSON data a sansad.in page is rendered from, or None if it carries none."""
+    match = _PAGE_DATA.search(body)
+    try:
+        return json.loads(match.group(1)) if match else None
+    except ValueError:
+        return None
+
+
 def _cut_down_page(body: bytes, keep: frozenset[str]) -> bytes:
     """A page cut down to its page data, with only the `keep` fields' values: still a
     page, so a saved copy reads like the original. A page with no page data is
     archived with no body."""
-    match = _PAGE_DATA.search(body)
-    try:
-        data = json.loads(match.group(1)) if match else None
-    except ValueError:
-        data = None
+    data = _page_data(body)
     if data is None:
         return b""
     text = json.dumps(_withhold(data, keep), ensure_ascii=False).replace("</", "<\\/")
@@ -563,14 +573,14 @@ def _parse_council(url: str, data: Any) -> list[CouncilMinister]:
         name, rank = _without_title(_tidy(name)), _tidy(rank)
         if house not in tuple(House):
             raise ShapeChanged(url, f"Minister {number} sits in an unknown House: {house!r}")
-        if rank not in MINISTER_RANKS:
+        if rank not in tuple(Rank):
             raise ShapeChanged(url, f"Minister {number} has an unknown rank: {rank!r}")
         if not name:
             raise ShapeChanged(url, f"Minister {number} has no name")
         photo_url = entry.get("photoUrl")
         if photo_url is not None and not isinstance(photo_url, str):
             raise ShapeChanged(url, f"Minister {number}'s photoUrl is not text")
-        minister = CouncilMinister(House(house), number, name, rank, (photo_url or "").strip() or None)
+        minister = CouncilMinister(House(house), number, name, Rank(rank), (photo_url or "").strip() or None)
         if ministers.setdefault((minister.house, number), minister) != minister:
             raise ShapeChanged(url, f"Minister {house} {number} is listed twice")
     return list(ministers.values())
