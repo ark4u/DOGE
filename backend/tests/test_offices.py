@@ -181,7 +181,7 @@ def test_a_ministry_page_names_its_ministers_today(engine: Engine) -> None:
         "source": council,
         # The Bills are not loaded.
         "bills": [],
-        "bills_source": None,
+        "bills_sources": [],
     }
     ministries = site.get("/ministries", FETCHED)
     assert ministries["source"] == council
@@ -233,7 +233,7 @@ def test_a_rajya_sabha_minister_gets_a_person_page_with_no_record(engine: Engine
         "source": source("https://sansad.in/ls/members/in-council-of-ministers"),
         # The Bills are not loaded.
         "bills_in_charge": [],
-        "bills_source": None,
+        "bills_sources": [],
     }
     photo = TestClient(create_app(engine, FETCHED)).get("/people/rs-2288/photo")
     assert photo.status_code == 200

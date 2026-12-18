@@ -7,15 +7,16 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, text
 
+from doge.bills import settle_status
 from doge.clock import IST
 from doge.loader import load_bills, load_members, load_offices, load_sessions
-from doge.sansad import FetchFailed, SavedResponse, ShapeChanged
+from doge.sansad import BillKind, BillRecord, BillStatus, FetchFailed, House, SavedResponse, ShapeChanged
 from tests.conftest import (
     BILLS_LS,
     FETCHED,
@@ -151,7 +152,7 @@ def test_lists_each_bill_introduced_in_or_taken_up_by_the_18th_lok_sabha_once(
     ]
     dates = [b["introduced_date"] for b in bills["bills"]]
     assert dates == sorted(dates, reverse=True)
-    assert bills["source"] == source(LS_BILLS_PAGE)
+    assert bills["sources"] == [source(LS_BILLS_PAGE), source(RS_BILLS_PAGE, RS)]
     # Listed as Assented and as Passed, with an assent date: one Bill, Assented.
     assert next(b for b in bills["bills"] if b["slug"] == "ls-154-2026")["status"] == "assented"
     # Listed only as Passed, with an assent date four days before the list was fetched.
@@ -195,11 +196,10 @@ def test_a_private_members_bill_links_its_member_whose_page_lists_their_bills(en
         "ls-27-2024",
         "ls-61-2024",
     ]
-    assert member["bills_source"] == source(LS_BILLS_PAGE)
-    # A Member's Bills are on their Member page; their Person page lists the same.
-    assert slugs(site.get("/people/4569-shashi-tharoor", READ)["bills_in_charge"]) == slugs(
-        member["private_members_bills"]
-    )
+    assert member["bills_sources"] == [source(LS_BILLS_PAGE)]
+    # A Member's Private Member's Bills are on their Member page; their Person page lists
+    # the Government Bills in their charge, of which he has none.
+    assert site.get("/people/4569-shashi-tharoor", READ)["bills_in_charge"] == []
 
 
 def test_an_introducing_member_whose_name_matches_no_member_is_reported_and_left_unlinked(
@@ -242,16 +242,18 @@ def test_a_government_bills_minister_comes_from_its_text_and_lists_it_with_their
         stage("passed", "RS", "2026-12-03"),
         stage("assented", None, "2026-12-12"),
     ]
-    in_charge = site.get("/people/5021-amit-shah", READ)["bills_in_charge"]
-    assert "ls-160-2026" in slugs(in_charge)
-    assert {b["kind"] for b in in_charge} == {"government"}
+    person = site.get("/people/5021-amit-shah", READ)
+    assert "ls-160-2026" in slugs(person["bills_in_charge"])
+    # Two of his Bills began in the Rajya Sabha, so both Houses' Bills lists are credited.
+    assert {b["house"] for b in person["bills_in_charge"]} == {"LS", "RS"}
+    assert person["bills_sources"] == [source(LS_BILLS_PAGE), source(RS_BILLS_PAGE, RS)]
     assert site.get("/members/5021-gandhinagar-gujarat", READ)["private_members_bills"] == []
     ministry = site.get("/ministries/home-affairs", READ)
     assert "ls-160-2026" in slugs(ministry["bills"])
     # Kanimozhi Karunanidhi's Private Member's Bill is listed under Home Affairs too, but
     # the Ministry page lists only Government Bills.
     assert "ls-30-2025" not in slugs(ministry["bills"])
-    assert ministry["bills_source"] == source(LS_BILLS_PAGE)
+    assert ministry["bills_sources"] == [source(LS_BILLS_PAGE), source(RS_BILLS_PAGE, RS)]
     # A Minister of State with independent charge, as the back cover writes it.
     assert site.get("/bills/ls-158-2026", READ)["in_charge"]["as_given"] == (
         "Shri Arjun Ram Meghwal, Minister of State (I/C) for Law & Justice and Minister of State of "
@@ -304,12 +306,12 @@ def test_the_session_page_counts_the_bills_passed_and_a_sitting_lists_the_bills_
         "ls-159-2026",
         "ls-160-2026",
     ]
-    assert session["bills_source"] == source(LS_BILLS_PAGE)
+    assert session["bills_sources"] == [source(LS_BILLS_PAGE), source(RS_BILLS_PAGE, RS)]
     sitting = site.get("/sittings/2026-12-01", READ)
     assert [(m["bill"]["slug"], m["stages"]) for m in sitting["bills"]] == [
         (slug, [stage("passed", "LS", "2026-12-01")]) for slug in ("ls-158-2026", "ls-159-2026", "ls-160-2026")
     ]
-    assert sitting["bills_source"] == source(LS_BILLS_PAGE)
+    assert sitting["bills_sources"] == [source(LS_BILLS_PAGE)]
     # On 30 Nov 2026 the three were introduced.
     assert [m["stages"] for m in site.get("/sittings/2026-11-30", READ)["bills"]] == [
         [stage("introduced", "LS", "2026-11-30")]
@@ -328,7 +330,7 @@ def test_a_bills_list_that_changed_shape_fails_loudly_and_keeps_the_bills_loaded
 
     bills = site.get("/bills", READ)
     assert len(bills["bills"]) == 285
-    assert bills["source"] == source(LS_BILLS_PAGE)
+    assert bills["sources"] == [source(LS_BILLS_PAGE), source(RS_BILLS_PAGE, RS)]
 
 
 def test_a_bills_text_is_read_once_and_one_that_cannot_be_fetched_is_reported_after_the_rest_load(
@@ -410,3 +412,54 @@ def test_only_the_back_cover_of_a_bills_text_is_archived(engine: Engine) -> None
     assert archived(engine, error_page) == b""
     with pytest.raises(ShapeChanged, match="not on sansad.in"):
         client.bill_text("https://example.com/bill.pdf")
+
+
+def made_up_bill(passed: bool = False, assented: bool = False) -> BillRecord:
+    """A Bill no one introduced, passed by both Houses or assented to as asked."""
+    return BillRecord(
+        house=House.LOK_SABHA,
+        number="1",
+        year=2025,
+        title="The Example Bill, 2025",
+        kind=BillKind.GOVERNMENT,
+        category=None,
+        ministry=None,
+        introduced_by=None,
+        introduced=date(2025, 1, 1),
+        passed_lok_sabha=date(2025, 2, 1) if passed or assented else None,
+        passed_rajya_sabha=date(2025, 3, 1) if passed or assented else None,
+        assented=date(2025, 4, 1) if assented else None,
+        act_number=None,
+        act_year=None,
+        status=BillStatus.PENDING,
+        documents=(),
+    )
+
+
+P, A = BillStatus.PASSED, BillStatus.ASSENTED
+
+
+@pytest.mark.parametrize(
+    ("given", "bill", "status", "doubt"),
+    [
+        # A status that lags behind the Bill's own dates is moved on, and reported.
+        ({P}, made_up_bill(assented=True), A, "its status is given as passed, but it has an assent date; it is shown as assented"),
+        ({BillStatus.PENDING}, made_up_bill(passed=True), P, "its status is given as pending, but both Houses passed it; it is shown as passed"),
+        ({P, A}, made_up_bill(assented=True), A, None),
+        # A status further on than its dates can show stands as given.
+        ({BillStatus.REPEALED}, made_up_bill(assented=True), BillStatus.REPEALED, None),
+        ({BillStatus.WITHDRAWN}, made_up_bill(passed=True), BillStatus.WITHDRAWN, None),
+        ({A}, made_up_bill(passed=True), A, None),
+        # Entries that disagree, with no dates to settle them.
+        (
+            {BillStatus.LAPSED, BillStatus.PENDING},
+            made_up_bill(),
+            None,
+            "its entries give the statuses lapsed and pending, and its dates do not settle which; no status is shown",
+        ),
+    ],
+)  # fmt: skip
+def test_a_status_that_lags_behind_the_bills_dates_is_moved_on_and_any_other_stands(
+    given: set[BillStatus], bill: BillRecord, status: BillStatus | None, doubt: str | None
+) -> None:
+    assert settle_status(given, bill) == (status, doubt)

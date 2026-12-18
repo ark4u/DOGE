@@ -6,7 +6,7 @@ import { findSitting } from "@/lib/api";
 import { stageTitle } from "@/lib/bills";
 import { formatDate, formatRange } from "@/lib/dates";
 import { format, getMessages, list } from "@/lib/messages";
-import { BillList } from "../../BillList";
+import { BillList, BillSources } from "../../BillList";
 import { SourceNote } from "../../SourceNote";
 
 export default async function SittingPage({ params }: PageProps<"/sittings/[date]">) {
@@ -15,6 +15,7 @@ export default async function SittingPage({ params }: PageProps<"/sittings/[date
   if (!sitting) notFound();
 
   const period = sitting.sitting_period;
+  const stagesToday = new Map(sitting.bills.map((moved) => [moved.bill.slug, moved.stages]));
   return (
     <>
       <p className="back">
@@ -31,21 +32,15 @@ export default async function SittingPage({ params }: PageProps<"/sittings/[date
         </p>
       )}
       {sitting.bills.length > 0 && (
-        <>
-          <h2 className="section-title">{m.sitting.bills}</h2>
-          <BillList
-            bills={sitting.bills.map((moved) => moved.bill)}
-            detail={(bill) =>
-              list(sitting.bills.find((moved) => moved.bill.slug === bill.slug)?.stages.map(stageTitle) ?? [])
-            }
-          />
-        </>
+        <BillList
+          title={m.sitting.bills}
+          bills={sitting.bills.map((moved) => moved.bill)}
+          detail={(bill) => list((stagesToday.get(bill.slug) ?? []).map(stageTitle))}
+        />
       )}
       {sitting.source && <SourceNote source={sitting.source} />}
       {sitting.debates_source && <SourceNote source={sitting.debates_source} fetchedAt={m.source.debatesFetchedAt} />}
-      {sitting.bills.length > 0 && sitting.bills_source && (
-        <SourceNote source={sitting.bills_source} fetchedAt={m.source.billsFetchedAt} />
-      )}
+      {sitting.bills.length > 0 && <BillSources sources={sitting.bills_sources} />}
     </>
   );
 }

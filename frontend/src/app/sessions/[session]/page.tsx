@@ -6,7 +6,7 @@ import { Fragment } from "react";
 import { findSession } from "@/lib/api";
 import { formatRange, formatShortDay } from "@/lib/dates";
 import { format, getMessages, list, plural } from "@/lib/messages";
-import { BillList } from "../../BillList";
+import { BillList, BillSources } from "../../BillList";
 import { SourceNote } from "../../SourceNote";
 
 export default async function SessionPage({ params }: PageProps<"/sessions/[session]">) {
@@ -64,18 +64,15 @@ export default async function SessionPage({ params }: PageProps<"/sessions/[sess
         </p>
       )}
 
-      {session.bills_source && (
-        <>
-          <h2 className="section-title">{plural(m.sessionPage.billsPassed, session.bills_passed.length)}</h2>
-          {session.bills_passed.length > 0 && <BillList bills={session.bills_passed} />}
-        </>
+      {session.bills_sources.length > 0 && (
+        <BillList title={plural(m.sessionPage.billsPassed, session.bills_passed.length)} bills={session.bills_passed} />
       )}
 
       {session.source && <SourceNote source={session.source} />}
       {session.debates_source && (
         <SourceNote source={session.debates_source} fetchedAt={m.source.debatesFetchedAt} />
       )}
-      {session.bills_source && <SourceNote source={session.bills_source} fetchedAt={m.source.billsFetchedAt} />}
+      <BillSources sources={session.bills_sources} />
     </>
   );
 }

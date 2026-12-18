@@ -31,7 +31,7 @@ export type Session = {
   debates_source: Source | null;
   // The Bills the Lok Sabha passed during the Session, in the order it passed them.
   bills_passed: BillBrief[];
-  bills_source: Source | null;
+  bills_sources: Source[];
 };
 export type Sitting = {
   date: string;
@@ -41,7 +41,7 @@ export type Sitting = {
   debates_source: Source | null;
   // The Bills that reached a stage that day, with those stages.
   bills: { bill: BillBrief; stages: BillStage[] }[];
-  bills_source: Source | null;
+  bills_sources: Source[];
 };
 
 // "LS" is the Lok Sabha, "RS" the Rajya Sabha.
@@ -97,7 +97,7 @@ export type Bill = BillBrief & {
   documents: { kind: BillDocumentKind; url: string }[];
   source: Source;
 };
-export type Bills = { bills: BillBrief[]; source: Source | null };
+export type Bills = { bills: BillBrief[]; sources: Source[] };
 
 export type Party = { name: string; short_name: string };
 export type Constituency = { name: string; state: string; state_slug: string };
@@ -146,7 +146,7 @@ export type Member = {
   person_slug: string;
   offices: Office[];
   private_members_bills: BillBrief[];
-  bills_source: Source | null;
+  bills_sources: Source[];
 };
 
 export type Membership = { slug: string; lok_sabha: number; constituency: Constituency; sitting: boolean };
@@ -154,7 +154,7 @@ export type Membership = { slug: string; lok_sabha: number; constituency: Consti
 export type Person = {
   slug: string;
   name: string;
-  house: "LS" | "RS";
+  house: House;
   photo: Source | null;
   memberships: Membership[];
   offices: Office[];
@@ -162,14 +162,14 @@ export type Person = {
   source: Source | null;
   // Government Bills as Minister, Private Member's Bills as a Member.
   bills_in_charge: BillBrief[];
-  bills_source: Source | null;
+  bills_sources: Source[];
 };
 
 export type PersonBrief = { slug: string; name: string };
 export type MinistryHolder = { person: PersonBrief; level: MinisterLevel; first_date: string; source: Source };
 // Its Ministers today, most senior level first; the source is the Council of Ministers list.
 export type Ministry = { slug: string; name: string; ministers: MinistryHolder[]; source: Source | null };
-export type MinistryPage = Ministry & { bills: BillBrief[]; bills_source: Source | null };
+export type MinistryPage = Ministry & { bills: BillBrief[]; bills_sources: Source[] };
 export type Ministries = { ministries: Ministry[]; source: Source | null };
 
 export function apiUrl(): string {

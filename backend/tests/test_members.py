@@ -178,7 +178,7 @@ def test_the_member_page_gives_the_register_entry_credited_to_its_source(engine:
         "offices": [],
         # The Bills are not loaded.
         "private_members_bills": [],
-        "bills_source": None,
+        "bills_sources": [],
     }
 
 

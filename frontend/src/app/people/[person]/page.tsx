@@ -1,13 +1,13 @@
 // A Person's page: everyone who is or was a Member, and every Minister. It gathers their
-// Memberships of the Lok Sabha, their Offices and the Bills in their charge. A Minister who
-// sits in the Rajya Sabha has a page too (name, credited photo, Offices, Government Bills)
-// but no Membership, so no Record.
+// Memberships of the Lok Sabha, their Offices and the Government Bills in their charge. A
+// Minister who sits in the Rajya Sabha has a page too (name, credited photo, Offices,
+// Government Bills) but no Membership, so no Record.
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import { findPerson } from "@/lib/api";
 import { format, getMessages, ordinal } from "@/lib/messages";
-import { BillList } from "../../BillList";
+import { BillList, BillSources } from "../../BillList";
 import { Formatted } from "../../Formatted";
 import { Offices } from "../../Offices";
 import { Photo } from "../../Photo";
@@ -68,21 +68,14 @@ export default async function PersonPage(props: PageProps<"/people/[person]">) {
         )
       )}
       {person.offices.length > 0 && <Offices offices={person.offices} />}
-      {person.bills_in_charge.length > 0 && (
-        <>
-          <h2 className="section-title">{m.person.billsInCharge}</h2>
-          <BillList bills={person.bills_in_charge} />
-        </>
-      )}
+      {person.bills_in_charge.length > 0 && <BillList title={m.person.billsInCharge} bills={person.bills_in_charge} />}
       {person.source && (
         <SourceNote
           source={person.source}
           fetchedAt={rajyaSabha ? m.source.councilFetchedAt : m.source.membersFetchedAt}
         />
       )}
-      {person.bills_in_charge.length > 0 && person.bills_source && (
-        <SourceNote source={person.bills_source} fetchedAt={m.source.billsFetchedAt} />
-      )}
+      {person.bills_in_charge.length > 0 && <BillSources sources={person.bills_sources} />}
     </>
   );
 }

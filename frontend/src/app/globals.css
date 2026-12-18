@@ -453,6 +453,11 @@ main {
   margin: 0;
 }
 
+/* The source of a fact sits just under it, not apart at the page's foot. */
+.facts .source {
+  margin-top: 4px;
+}
+
 /* A Bill's stages: the stage, then its date; a stage not reached is greyed. */
 .stages .lead {
   display: block;

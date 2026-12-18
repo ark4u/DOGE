@@ -4,7 +4,7 @@ of sansad.in's Bills list, and the names that tie them to Persons and Ministries
 The list gives some Bills twice, differing only in status, and a status can lag behind
 the Bill's own dates: three Bills assented to on 12 Dec 2026 were still "Passed" on
 18 Dec (docs/research/parliament-data-sources.md). So the entries for one House,
-number and year are made one Bill, and where its statuses and its dates disagree, the
+number and year are made one Bill, and where its status lags behind its dates, the
 dates win. What the entries cannot settle is reported and left out, never guessed.
 
 Names are matched exactly: the same words in any order, leaving out titles and the
@@ -17,9 +17,18 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from enum import StrEnum
 
-from doge.sansad import TITLES, BillRecord, BillStatus, House
+from doge.sansad import TITLES, BillDocument, BillRecord, BillStatus, House
 from doge.slugs import ascii_fold
+
+
+class Stage(StrEnum):
+    """A stage a Bill reaches: introduced and passed in a House, then the President's assent."""
+
+    INTRODUCED = "introduced"
+    PASSED = "passed"
+    ASSENTED = "assented"
 
 
 @dataclass(frozen=True)
@@ -68,24 +77,34 @@ def merge(records: Iterable[BillRecord]) -> Merged:
     return Merged(bills, doubts)
 
 
+# The statuses a Bill moves through, in order. A status further on (Repealed, Lapsed,
+# Withdrawn and the others) is not one its dates can overtake, so it stands as given.
+_PROGRESS = (BillStatus.PENDING, BillStatus.PASSED, BillStatus.ASSENTED)
+
+
 def settle_status(given: set[BillStatus], record: BillRecord) -> tuple[BillStatus | None, str | None]:
     """A Bill's status from the statuses its entries give and its dates, and what to
-    report when they disagree. An assent date makes it Assented; passage by both Houses
-    makes it at least Passed. Without such dates, the statuses must agree."""
+    report when they disagree. When the entries give only Pending, Passed or Assented,
+    an assent date makes it Assented and passage by both Houses at least Passed: the
+    status can lag behind the dates. Otherwise the entries must agree."""
     listed = " and ".join(sorted(s.value for s in given))
+    reached: BillStatus | None = None
     if record.assented is not None:
-        if BillStatus.ASSENTED in given:
-            return BillStatus.ASSENTED, None
-        return BillStatus.ASSENTED, f"its status is given as {listed}, but it has an assent date; it is shown as assented"
-    if record.passed_lok_sabha and record.passed_rajya_sabha:
-        possible = given & {BillStatus.PASSED, BillStatus.ASSENTED}
-        if len(possible) == 1:
-            return possible.pop(), None
-        if not possible:
-            return BillStatus.PASSED, f"its status is given as {listed}, but both Houses passed it; it is shown as passed"
-    elif len(given) == 1:
+        reached, why = BillStatus.ASSENTED, "it has an assent date"
+    elif record.passed_lok_sabha and record.passed_rajya_sabha:
+        reached, why = BillStatus.PASSED, "both Houses passed it"
+    if reached and given <= set(_PROGRESS) and max(map(_PROGRESS.index, given)) <= _PROGRESS.index(reached):
+        if reached in given:
+            return reached, None
+        return reached, f"its status is given as {listed}, but {why}; it is shown as {reached.value}"
+    if len(given) == 1:
         return next(iter(given)), None
     return None, f"its entries give the statuses {listed}, and its dates do not settle which; no status is shown"
+
+
+def text_as_introduced(documents: Iterable[tuple[str, str]]) -> str | None:
+    """The address of a Bill's text as introduced, among its (kind, address) documents."""
+    return next((url for kind, url in documents if kind == BillDocument.AS_INTRODUCED), None)
 
 
 # Where the designation begins in the line that names whoever is in charge of a Bill:

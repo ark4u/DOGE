@@ -148,7 +148,7 @@
     "noRecord": "Not a Member of the Lok Sabha, so there is no Record of them here.",
     "memberships": "In the Lok Sabha",
     "lokSabha": "{lokSabha} Lok Sabha",
-    "billsInCharge": "Bills in their charge"
+    "billsInCharge": "Government Bills in their charge when introduced"
   },
   "ministries": {
     "title": "Ministries",
@@ -199,8 +199,8 @@
     "ministry": "Ministry",
     "minister": "Minister in charge",
     "member": "Member in charge",
-    "asPrinted": "As printed on the Bill: “{line}”",
-    "noMinister": "The official record does not name the Minister in charge.",
+    "asPrinted": "As printed on the Bill as introduced: “{line}”",
+    "noMinister": "Not shown: it could not be read from the Bill's text as introduced.",
     "stages": "Stages in both Houses",
     "stage": {
       "introduced": "Introduced in the {house}",

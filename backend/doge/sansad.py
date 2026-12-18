@@ -641,7 +641,7 @@ def _parse_date(url: str, text: Any) -> date:
     try:
         return datetime.strptime(text, "%d/%m/%Y").date()
     except (TypeError, ValueError) as e:
-        raise ShapeChanged(url, f"a Sitting date is not dd/mm/yyyy: {text!r}") from e
+        raise ShapeChanged(url, f"a date is not dd/mm/yyyy: {text!r}") from e
 
 
 def _parse_period(url: str, text: Any) -> tuple[date, date]:
@@ -848,14 +848,14 @@ def _parse_bill(url: str, entry: Any) -> BillRecord:
         year=year,
         title=title,
         kind=_BILL_KINDS[kind],
-        category=_text_or_none(url, entry, "billCategory"),
-        ministry=_text_or_none(url, entry, "ministryName"),
-        introduced_by=_text_or_none(url, entry, "billIntroducedBy"),
+        category=_bill_text_or_none(url, entry, "billCategory"),
+        ministry=_bill_text_or_none(url, entry, "ministryName"),
+        introduced_by=_bill_text_or_none(url, entry, "billIntroducedBy"),
         introduced=_bill_date(url, introduced),
         passed_lok_sabha=_bill_date_or_none(url, entry, "billPassedInLSDate"),
         passed_rajya_sabha=_bill_date_or_none(url, entry, "billPassedInRSDate"),
         assented=_bill_date_or_none(url, entry, "billAssentedDate"),
-        act_number=_text_or_none(url, entry, "actNo"),
+        act_number=_bill_text_or_none(url, entry, "actNo"),
         act_year=act_year,
         status=known,
         documents=tuple(
@@ -864,7 +864,8 @@ def _parse_bill(url: str, entry: Any) -> BillRecord:
     )
 
 
-def _text_or_none(url: str, entry: dict[str, Any], field: str) -> str | None:
+def _bill_text_or_none(url: str, entry: dict[str, Any], field: str) -> str | None:
+    """A text field of a Bills list entry, tidied; None when empty."""
     value = entry.get(field)
     if value is not None and not isinstance(value, str):
         raise ShapeChanged(url, f"a Bill's {field} is not text: {value!r}")
@@ -874,16 +875,17 @@ def _text_or_none(url: str, entry: dict[str, Any], field: str) -> str | None:
 def _bill_date(url: str, text: str) -> date:
     """The Bills list writes most dates "2026-11-30 00:00:00.0", but the assent date
     "12/12/2026" (dd/mm/yyyy)."""
-    for pattern in ("%Y-%m-%d %H:%M:%S.%f", "%d/%m/%Y"):
-        try:
-            return datetime.strptime(text.strip(), pattern).date()
-        except ValueError:
-            continue
-    raise ShapeChanged(url, f"a Bill's date is neither 'yyyy-mm-dd 00:00:00.0' nor dd/mm/yyyy: {text!r}")
+    text = text.strip()
+    if "/" in text:
+        return _parse_date(url, text)
+    try:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S.%f").date()
+    except ValueError as e:
+        raise ShapeChanged(url, f"a Bill's date is neither 'yyyy-mm-dd 00:00:00.0' nor dd/mm/yyyy: {text!r}") from e
 
 
 def _bill_date_or_none(url: str, entry: dict[str, Any], field: str) -> date | None:
-    text = _text_or_none(url, entry, field)
+    text = _bill_text_or_none(url, entry, field)
     return _bill_date(url, text) if text else None
 
 

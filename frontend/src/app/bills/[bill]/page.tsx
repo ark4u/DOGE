@@ -30,7 +30,8 @@ function statusLabel(bill: Bill): string {
 }
 
 /** The Minister or Member in charge, linked to their page when the name matched one Person,
- * with the name as the source gives it and where it comes from. */
+ * with the name as the source gives it and where it comes from: the Bill's text as
+ * introduced, for a Minister, or the Bills list, for a Member. */
 function InChargeLine({ bill, inCharge }: { bill: Bill; inCharge: InCharge }) {
   const government = bill.kind === "government";
   const { person } = inCharge;
@@ -39,9 +40,10 @@ function InChargeLine({ bill, inCharge }: { bill: Bill; inCharge: InCharge }) {
     <>
       {person && href ? <Link href={href}>{person.name}</Link> : government ? null : inCharge.as_given}
       {government && <span className="note">{format(m.bill.asPrinted, { line: inCharge.as_given })}</span>}
-      <span className="note">
-        <a href={inCharge.source.url}>{format(m.source.link, { credit: inCharge.source.credit })}</a>
-      </span>
+      <SourceNote
+        source={inCharge.source}
+        fetchedAt={government ? m.source.billTextFetchedAt : m.source.billsFetchedAt}
+      />
     </>
   );
 }

@@ -15,7 +15,7 @@ import logging
 import os
 from collections import Counter
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
@@ -25,7 +25,7 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 
 from doge import CONSTITUENCIES, FIRST_SITTING, LOK_SABHA
 from doge.archive import RawArchive
-from doge.bills import Bill, InCharge, describe, in_charge, merge, ministry_key, name_key
+from doge.bills import Bill, InCharge, describe, in_charge, merge, ministry_key, name_key, text_as_introduced
 from doge.clock import IST, clock_from_env
 from doge.db import (
     BILLS,
@@ -65,7 +65,6 @@ from doge.offices import (
     prime_ministers_terms,
 )
 from doge.sansad import (
-    BillDocument,
     BillKind,
     BillRecord,
     CouncilMinister,
@@ -599,18 +598,20 @@ def load_bills(engine: Engine, client: SourceClient) -> int:
         back_covers: dict[str, str | None] = {
             url: text for url, text in connection.execute(select(bill_text.c.url, bill_text.c.back_cover)).all()
         }
-    anyone: dict[object, list[int]] = {}
-    member_ids: dict[object, list[int]] = {}
+    # The ids of the Persons, the 18th Lok Sabha's Members among them, and the Ministries,
+    # by the key their names are matched on.
+    persons_by_name: dict[tuple[str, ...], list[int]] = {}
+    members_by_name: dict[tuple[str, ...], list[int]] = {}
     for row in people:
-        anyone.setdefault(name_key(row.name), []).append(row.id)
+        persons_by_name.setdefault(name_key(row.name), []).append(row.id)
         if row.mpsno in members:
-            member_ids.setdefault(name_key(row.name), []).append(row.id)
-    ministry_ids: dict[object, list[int]] = {}
+            members_by_name.setdefault(name_key(row.name), []).append(row.id)
+    ministries_by_name: dict[str, list[int]] = {}
     for ministry_row in ministries:
-        ministry_ids.setdefault(ministry_key(ministry_row.name), []).append(ministry_row.id)
+        ministries_by_name.setdefault(ministry_key(ministry_row.name), []).append(ministry_row.id)
 
     failures: list[SourceError] = []
-    texts = {_introduced_text(b) for b in merged.bills if b.record.kind is BillKind.GOVERNMENT}
+    texts = {text_as_introduced(b.record.documents) for b in merged.bills if b.record.kind is BillKind.GOVERNMENT}
     for url in sorted(url for url in texts if url is not None and url not in back_covers):
         try:
             text = client.bill_text(url)
@@ -622,29 +623,21 @@ def load_bills(engine: Engine, client: SourceClient) -> int:
             connection.execute(insert(bill_text).values(url=url, back_cover=text.value, fetched_at=text.fetched_at))
 
     rows = []
-    # Each name that matched no one or more than one, with how many it matched, and its Bills.
-    unmatched: dict[tuple[str, int], list[str]] = {}
-    unmatched_ministries: dict[tuple[str, int], list[str]] = {}
-    for b in merged.bills:
-        record, who = b.record, describe(b.record)
+    unmatched_names = Unmatched("%r, in charge of %s, matches %s; it is left unlinked", "Persons", "no one")
+    unmatched_ministries = Unmatched("Ministry %r, of %s, matches %s; it is left unlinked", "Ministries", "no Ministry")
+    for merged_bill in merged.bills:
+        record, who = merged_bill.record, describe(merged_bill.record)
         if record.kind is BillKind.PRIVATE_MEMBER:
             line = name = record.introduced_by
-            candidates = member_ids
+            person_id = unmatched_names.match(name, name_key, members_by_name, who)
         else:
-            named = _minister_in_charge(b, back_covers)
+            named = _minister_in_charge(merged_bill, back_covers)
             line, name = (named.line, named.name) if named else (None, None)
-            candidates = anyone
-        people_named = candidates.get(name_key(name), []) if name else []
-        person_id = people_named[0] if len(people_named) == 1 else None
-        if name and person_id is None:
-            unmatched.setdefault((name, len(people_named)), []).append(who)
-        ministries_named = ministry_ids.get(ministry_key(record.ministry), []) if record.ministry else []
-        ministry_id = ministries_named[0] if len(ministries_named) == 1 else None
-        if record.ministry and ministry_id is None:
-            unmatched_ministries.setdefault((record.ministry, len(ministries_named)), []).append(who)
+            person_id = unmatched_names.match(name, name_key, persons_by_name, who)
+        ministry_id = unmatched_ministries.match(record.ministry, ministry_key, ministries_by_name, who)
         rows.append(
             {
-                "slug": b.slug,
+                "slug": merged_bill.slug,
                 "house": record.house,
                 "number": record.number,
                 "year": record.year,
@@ -661,20 +654,12 @@ def load_bills(engine: Engine, client: SourceClient) -> int:
                 "assented_date": record.assented,
                 "act_number": record.act_number,
                 "act_year": record.act_year,
-                "status": b.status,
+                "status": merged_bill.status,
                 "fetched_at": fetched_at[record.house],
             }
         )
-    for (name, found), bills_named in sorted(unmatched.items()):
-        log.warning(
-            "%r, in charge of %s, matches %s; it is left unlinked",
-            name, ", ".join(bills_named), f"{found} Persons loaded" if found else "no one loaded",
-        )  # fmt: skip
-    for (name, found), bills_named in sorted(unmatched_ministries.items()):
-        log.warning(
-            "Ministry %r, of %s, matches %s; it is left unlinked",
-            name, ", ".join(bills_named), f"{found} Ministries loaded" if found else "no Ministry loaded",
-        )  # fmt: skip
+    unmatched_names.report()
+    unmatched_ministries.report()
 
     with engine.begin() as connection:
         connection.execute(delete(bill))
@@ -712,14 +697,36 @@ def _taken_up(record: BillRecord, listed_for: House) -> bool:
     return False
 
 
-def _introduced_text(b: Bill) -> str | None:
-    return next((url for kind, url in b.record.documents if kind is BillDocument.AS_INTRODUCED), None)
+@dataclass
+class Unmatched:
+    """Matches names to ids by a key, exactly, and reports together each name that
+    matched no one or more than one, with the Bills that gave it; those are left unlinked."""
+
+    message: str  # with the name, the Bills and how many it matched
+    plural: str
+    nothing: str
+    found: dict[tuple[str, int], list[str]] = field(default_factory=dict)
+
+    def match[K](self, name: str | None, key: Callable[[str], K], ids: Mapping[K, list[int]], who: str) -> int | None:
+        """The one id the name's key finds, or None, with the name noted to report."""
+        if name is None:
+            return None
+        matched = ids.get(key(name), [])
+        if len(matched) == 1:
+            return matched[0]
+        self.found.setdefault((name, len(matched)), []).append(who)
+        return None
+
+    def report(self) -> None:
+        for (name, matched), bills_named in sorted(self.found.items()):
+            how_many = f"{matched} {self.plural} loaded" if matched else f"{self.nothing} loaded"
+            log.warning(self.message, name, ", ".join(bills_named), how_many)
 
 
-def _minister_in_charge(b: Bill, back_covers: Mapping[str, str | None]) -> InCharge | None:
+def _minister_in_charge(merged_bill: Bill, back_covers: Mapping[str, str | None]) -> InCharge | None:
     """Who the back cover of a Government Bill's text names in charge of it, with what
     cannot be read reported."""
-    url, who = _introduced_text(b), describe(b.record)
+    url, who = text_as_introduced(merged_bill.record.documents), describe(merged_bill.record)
     if url is None:
         log.warning("%s links to no text as introduced, so its Minister in charge is not known", who)
         return None

@@ -9,7 +9,7 @@ import { notFound } from "next/navigation";
 import { findMember } from "@/lib/api";
 import { formatShortDate } from "@/lib/dates";
 import { format, getMessages, list, ordinal } from "@/lib/messages";
-import { BillList } from "../../BillList";
+import { BillList, BillSources } from "../../BillList";
 import { Formatted } from "../../Formatted";
 import { Offices } from "../../Offices";
 import { Photo } from "../../Photo";
@@ -66,18 +66,13 @@ export default async function MemberPage(props: PageProps<"/members/[member]">) 
       </div>
       {member.offices.length > 0 && <Offices offices={member.offices} />}
       {member.private_members_bills.length > 0 && (
-        <>
-          <h2 className="section-title">{m.member.privateMembersBills}</h2>
-          <BillList bills={member.private_members_bills} />
-        </>
+        <BillList title={m.member.privateMembersBills} bills={member.private_members_bills} />
       )}
       <p className="more">
         <Link href={`/people/${member.person_slug}`}>{m.member.person}</Link>
       </p>
       <SourceNote source={member.source} fetchedAt={m.source.membersFetchedAt} />
-      {member.private_members_bills.length > 0 && member.bills_source && (
-        <SourceNote source={member.bills_source} fetchedAt={m.source.billsFetchedAt} />
-      )}
+      {member.private_members_bills.length > 0 && <BillSources sources={member.bills_sources} />}
     </>
   );
 }
