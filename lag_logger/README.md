@@ -58,4 +58,12 @@ Then leave this running (stop it with Ctrl-C):
 while true; do python3 -m lag_logger --data-dir ../DOGE-lag-log --trigger local; (cd ../DOGE-lag-log && git add observations.csv runs.csv && git commit -qm "Lag log run (local)" && git pull -q --rebase origin lag-log && git push -q origin HEAD:lag-log); sleep 900; done
 ```
 
-After Session 9, disable the workflow (`gh workflow disable lag-logger.yml`) and add a summary of the observed delays to `docs/research/parliament-data-sources.md`.
+## After Session 9
+
+Disable the workflow (`gh workflow disable lag-logger.yml`), then print the summary of observed delays from a checkout of `lag-log`:
+
+```bash
+python3 -m lag_logger.summary --data-dir ../DOGE-lag-log
+```
+
+It gives each kind of item's earliest, median and latest delay, counted from 11:00 IST (when the Lok Sabha sits) on the item's date, or from the end of the hour for an hourly debate slice. It leaves out items that were already published when logging began, and says how far apart the runs were and how often sansad.in failed. Add it, with a line or two on what it means for the Today page, to `docs/research/parliament-data-sources.md`.
