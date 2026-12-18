@@ -35,6 +35,7 @@ from doge.db import (
     SPEAKER,
     VACANT_CONSTITUENCIES,
     constituency,
+    debate_dates_source,
     make_engine,
     member,
     ministry,
@@ -45,6 +46,7 @@ from doge.db import (
     person,
     photo,
     record_source,
+    sitting,
     sitting_day,
     sitting_period,
 )
@@ -80,19 +82,29 @@ from doge.slugs import slugify
 # Named, not __name__, so `python -m doge.loader` logs as doge.loader too.
 log = logging.getLogger("doge.loader")
 
+# sansad.in releases each day's debates the next day, so a Sitting day missing from the
+# debate dates counts as not held only once they were read after that next day.
+DEBATES_DELAY = timedelta(days=1)
+
 # A week or more with no Sitting day inside a stated Sitting period is taken as a Recess.
 # On 18 Dec 2026 the longest break inside any other stated period of the 18th Lok Sabha
 # was 5 days; Session 7 hides a 23-day one.
 RECESS_DAYS = 7
 
 
-def load_calendar(engine: Engine, client: SourceClient) -> int:
-    """Replace the 18th Lok Sabha's Sitting days and Sitting periods with those in
-    sansad.in's calendar, and return how many Sitting days were loaded.
+def load_sessions(engine: Engine, client: SourceClient) -> int:
+    """Replace the 18th Lok Sabha's Sitting days, Sittings and Sitting periods with those
+    in sansad.in's calendar and each Session's debate dates, and return how many Sitting
+    days and Sittings were loaded.
 
-    The answer is read and checked in full before anything is written, so an answer
-    that cannot be trusted fails loudly and leaves the Sitting days already loaded
-    untouched.
+    The calendar is the plan made before each Session, and sansad.in does not correct it
+    when the House skips a scheduled day or sits on another
+    (docs/research/sitting-days-with-empty-attendance.md). So the Sittings are the debate
+    dates, whether the calendar lists them or not, and a Sitting day not among them was
+    not held. Both differences are logged.
+
+    Every answer is read and checked in full before anything is written, so an answer
+    that cannot be trusted fails loudly and leaves what is already loaded untouched.
     """
     fetched = client.session_dates()
     sessions = [session for session in fetched.value if session.lok_sabha == LOK_SABHA]
@@ -103,37 +115,98 @@ def load_calendar(engine: Engine, client: SourceClient) -> int:
         for day, times in sorted(Counter(session.dates).items()):
             if times > 1:
                 log.warning("Session %d lists %s more than once; it is one Sitting day", session.session, day)
-            if days.setdefault(day, session.session) != session.session:
-                raise ShapeChanged(fetched.url, f"{day} is listed under Sessions {days[day]} and {session.session}")
+            _claim(days, day, session.session, fetched.url)
+    debates = {session.session: client.debate_dates(session.session) for session in sessions}
+    held: dict[date, bool | None] = {}
+    sittings: dict[date, int] = {}
+    for session in sessions:
+        held |= _held(session, debates[session.session])
+        for day in debates[session.session].value:
+            _claim(sittings, day, session.session, debates[session.session].url)
     periods = [
         {"lok_sabha": LOK_SABHA, "session": session.session, "number": number, "first_date": first, "last_date": last}
         for session in sessions
         for number, (first, last) in enumerate(
-            _sitting_periods(session, sorted(day for day, listed in days.items() if listed == session.session)),
+            _sitting_periods(
+                session,
+                sorted(
+                    {day for day, of in sittings.items() if of == session.session}
+                    | {day for day in set(session.dates) if held[day] is None}
+                ),
+            ),
             start=1,
         )
     ]
     with engine.begin() as connection:
-        connection.execute(delete(sitting_day).where(sitting_day.c.lok_sabha == LOK_SABHA))
-        connection.execute(delete(sitting_period).where(sitting_period.c.lok_sabha == LOK_SABHA))
+        for table in (sitting_day, sitting, sitting_period):
+            connection.execute(delete(table).where(table.c.lok_sabha == LOK_SABHA))
         if days:
             connection.execute(
                 insert(sitting_day),
-                [{"lok_sabha": LOK_SABHA, "date": day, "session": session} for day, session in sorted(days.items())],
+                [
+                    {"lok_sabha": LOK_SABHA, "date": day, "session": of, "held": held[day]}
+                    for day, of in sorted(days.items())
+                ],
+            )
+        if sittings:
+            connection.execute(
+                insert(sitting),
+                [{"lok_sabha": LOK_SABHA, "date": day, "session": of} for day, of in sorted(sittings.items())],
             )
         if periods:
             connection.execute(insert(sitting_period), periods)
         _record_source(connection, SITTING_DAYS, fetched.url, fetched.fetched_at)
-    return len(days)
+        for number, dates in debates.items():
+            _record_source(connection, debate_dates_source(number), dates.url, dates.fetched_at)
+    return len(days.keys() | sittings.keys())
+
+
+def _claim(sessions: dict[date, int], day: date, session: int, url: str) -> None:
+    """Records which Session a date belongs to, failing loudly if another already has it."""
+    if sessions.setdefault(day, session) != session:
+        raise ShapeChanged(url, f"{day} is under Sessions {sessions[day]} and {session}")
+
+
+def _held(session: SessionDates, debates: Fetched[list[date]]) -> dict[date, bool | None]:
+    """Whether the House sat on each of a Session's Sitting days, by its debate dates:
+    None for a day whose debates may not have been released when they were read.
+
+    Fails loudly on debate dates that cannot be right: one outside the Session, or a
+    list that leaves out most of the Sitting days it should have. Logs each Sitting day
+    that was not held, and each Sitting the calendar does not list.
+    """
+    sat = set(debates.value)
+    bounds = [*session.dates, *(day for period in session.periods for day in period)]
+    first, last = (min(bounds), max(bounds)) if bounds else (date.max, date.min)
+    if stray := sorted(day for day in sat if not first <= day <= last):
+        raise ShapeChanged(debates.url, f"Session {session.session}'s debate dates include {stray[0]}, outside the Session")
+    read_on = debates.fetched_at.astimezone(IST).date()
+    held: dict[date, bool | None] = {
+        day: True if day in sat else False if day + DEBATES_DELAY < read_on else None for day in set(session.dates)
+    }
+    missing = sorted(day for day, was in held.items() if was is False)
+    past = sum(was is not None for was in held.values())
+    # Early adjournments cost a Session a day or a few, not most of it.
+    if 2 * len(missing) > past:
+        raise ShapeChanged(
+            debates.url,
+            f"Session {session.session}'s debate dates leave out {len(missing)} of its {past} Sitting days",
+        )
+    for day in missing:
+        log.warning("Session %d lists %s as a Sitting day, but the House did not sit by its debates", session.session, day)
+    for day in sorted(sat - set(session.dates)):
+        log.warning("Session %d's debates show a Sitting on %s, which its calendar does not list", session.session, day)
+    return held
 
 
 def _sitting_periods(session: SessionDates, dates: list[date]) -> list[tuple[date, date]]:
-    """Split a Session's Sitting days into its Sitting periods, first and last date of each.
+    """Split a Session's Sittings and Sitting days still to come into its Sitting
+    periods, first and last date of each.
 
-    The periods the source states decide which Sitting days go together: each day joins
-    the stated period that holds it, or else the nearest one. The days then bound each
-    period, so where the stated period and the date list disagree, the date list wins
-    and the difference is logged. A stated period whose days break for RECESS_DAYS or
+    The periods the source states decide which days go together: each day joins the
+    stated period that holds it, or else the nearest one. The days then bound each
+    period, so where the stated period and the days disagree, the days win and the
+    difference is logged. A stated period whose days break for RECESS_DAYS or
     more becomes two Sitting periods with a Recess between them, also logged.
     """
     if not dates:
@@ -556,7 +629,7 @@ def _record_source(connection: Connection, record_type: str, url: str, fetched_a
 
 
 STEPS: dict[str, tuple[Callable[[Engine, SourceClient], int], str]] = {
-    "calendar": (load_calendar, "Sitting days of the 18th Lok Sabha"),
+    "sessions": (load_sessions, "Sitting days and Sittings of the 18th Lok Sabha"),
     "members": (load_members, "sitting Members of the 18th Lok Sabha"),
     "offices": (load_offices, "Offices held during the 18th Lok Sabha"),
     "photos": (load_photos, "new official photos"),

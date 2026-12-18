@@ -183,7 +183,8 @@ main,
   font-size: 13px;
 }
 
-.recess {
+.recess,
+.not-held {
   margin: 22px 0 0;
   padding: 2px 0 2px 12px;
   border-left: 3px solid var(--line);
@@ -224,6 +225,10 @@ main {
   margin: 28px 0 0;
   color: var(--muted);
   font-size: 13px;
+}
+
+.source + .source {
+  margin-top: 6px;
 }
 
 .source span::before {

@@ -17,7 +17,7 @@ function sittingsLabel(session: SessionSummary): string {
 }
 
 export default async function SessionsPage() {
-  const { sessions, source } = await getSessions();
+  const { sessions, source, debates_source } = await getSessions();
   return (
     <>
       <h1 className="title">{m.sessions.title}</h1>
@@ -38,6 +38,7 @@ export default async function SessionsPage() {
             ))}
           </ul>
           <SourceNote source={source} />
+          {debates_source && <SourceNote source={debates_source} fetchedAt={m.source.debatesFetchedAt} />}
         </>
       ) : (
         <p className="sub">{m.sessions.notLoaded}</p>

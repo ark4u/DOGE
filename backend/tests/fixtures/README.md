@@ -5,6 +5,7 @@ Tests and the browser test replay these instead of asking sansad.in. Each file h
 | File | URL (all `https://sansad.in/`) | Captured |
 |---|---|---|
 | `session-dates-2026-12-18.json` | `api_ls/business/AllLoksabhaAndSessionDates` | 18 Dec 2026, 09:24 IST |
+| `debate-dates-session-1-2026-12-18.json` … `-9-` | `api_ls/debate/uncorrected-session-dates?lsno=18&sessionNo=N&locale=en`, one per Session (Session 9's is empty) | 18 Dec 2026, 20:24 IST |
 | `members-2026-12-18.json` | `api_ls/member?loksabha=18&size=600&page=1&locale=en&sitting=1` (539 sitting Members) | 18 Dec 2026, 10:17 IST |
 | `vacant-constituencies-2026-12-18.json` | `api_ls/member/vacantConstituency?loksabha=18&locale=en` (Basirhat, Shillong, Srinagar, Tamluk) | 18 Dec 2026, 10:17 IST |
 | `photo-5814-stand-in.json` | the official photo address of Mani A (Dharmapuri) | not captured |

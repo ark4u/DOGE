@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { Fragment } from "react";
 import { findSession } from "@/lib/api";
 import { formatRange, formatShortDay } from "@/lib/dates";
-import { format, getMessages, plural } from "@/lib/messages";
+import { format, getMessages, list, plural } from "@/lib/messages";
 import { SourceNote } from "../../SourceNote";
 
 export default async function SessionPage({ params }: PageProps<"/sessions/[session]">) {
@@ -53,7 +53,19 @@ export default async function SessionPage({ params }: PageProps<"/sessions/[sess
         );
       })}
 
+      {session.not_held.length > 0 && (
+        <p className="not-held">
+          {format(m.sessionPage.notHeld, {
+            // Each day kept on one line: "Wed, 2 Dec".
+            days: list(session.not_held.map((date) => formatShortDay(date).replaceAll(" ", "\u00a0"))),
+          })}
+        </p>
+      )}
+
       {session.source && <SourceNote source={session.source} />}
+      {session.debates_source && (
+        <SourceNote source={session.debates_source} fetchedAt={m.source.debatesFetchedAt} />
+      )}
     </>
   );
 }

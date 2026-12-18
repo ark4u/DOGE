@@ -17,20 +17,25 @@ export type SessionSummary = {
   sittings: number;
   scheduled: number;
 };
-export type Sessions = { sessions: SessionSummary[]; source: Source | null };
+// The calendar schedules Sitting days; each Session's debate dates show its Sittings.
+export type Sessions = { sessions: SessionSummary[]; source: Source | null; debates_source: Source | null };
 export type Session = {
   session: number;
   first_date: string;
   last_date: string;
   sitting_periods: (SittingPeriod & { sittings: string[]; scheduled: string[] })[];
   recesses: { after_sitting_period: number; first_date: string; last_date: string }[];
+  // Sitting days on which the House did not sit, by its debates.
+  not_held: string[];
   source: Source | null;
+  debates_source: Source | null;
 };
 export type Sitting = {
   date: string;
   session: number;
   sitting_period: SittingPeriod | null;
   source: Source | null;
+  debates_source: Source | null;
 };
 
 export type Party = { name: string; short_name: string };
