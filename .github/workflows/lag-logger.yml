@@ -1,0 +1,62 @@
+# Session 9 publishing-delay logger (issue #2): records when each Lok Sabha
+# item first appears on sansad.in, as CSV on the lag-log branch.
+name: Session 9 lag logger
+
+on:
+  schedule:
+    # Every 15 minutes from 20 Dec 00:00 to 31 Dec 23:59 IST. Cron runs in UTC
+    # (IST is UTC+5:30) and has no year: the logger itself skips any run
+    # outside its IST window, including the few edge runs below and every
+    # run of a later December. Minutes avoid :00, where the scheduler is busiest.
+    - cron: "7,22,37,52 18-23 19 12 *"
+    - cron: "7,22,37,52 * 20-30 12 *"
+    - cron: "7,22,37,52 0-18 31 12 *"
+  # Started by hand, the logger runs whatever the date.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lag-log
+  cancel-in-progress: false
+
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the logger
+        uses: actions/checkout@v7
+        with:
+          path: code
+          persist-credentials: false
+
+      - name: Check out the lag-log branch
+        uses: actions/checkout@v7
+        with:
+          ref: lag-log
+          path: lag-log
+
+      - name: Ask sansad.in what is published
+        working-directory: code
+        env:
+          TRIGGER: ${{ github.event_name }}
+        run: |
+          args=(--data-dir ../lag-log --trigger "$TRIGGER")
+          if [ "$TRIGGER" = workflow_dispatch ]; then args+=(--ignore-window); fi
+          python3 -m lag_logger "${args[@]}"
+
+      # Also after a failed run, so runs.csv keeps the record that sansad.in refused.
+      - name: Save new rows to the lag-log branch
+        if: always()
+        working-directory: lag-log
+        run: |
+          for f in observations.csv runs.csv; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
+          if git diff --cached --quiet; then echo "Nothing new to save."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Lag log run at $(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M') IST"
+          git push -q origin HEAD:lag-log || { git pull -q --rebase origin lag-log && git push -q origin HEAD:lag-log; }

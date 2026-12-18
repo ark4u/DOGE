@@ -1,0 +1,103 @@
+{
+  "sessionDates": [
+    "21/12/2026",
+    "22/12/2026",
+    "23/12/2026",
+    "24/12/2026",
+    "28/12/2026",
+    "29/12/2026",
+    "30/12/2026"
+  ],
+  "publicHolidayDates": [
+    {
+      "holidayName": "Christmas Day",
+      "date": "25/12/2026"
+    }
+  ],
+  "listOfBusinessDates": [
+    {
+      "name": "List Of Business",
+      "type": "N",
+      "dates": [
+        "03/12/2026",
+        "01/12/2026"
+      ]
+    },
+    {
+      "name": "Revised List of Business",
+      "type": "R",
+      "dates": [
+        "01/12/2026"
+      ]
+    },
+    {
+      "name": "Supplementary List of Business-1",
+      "type": "S1",
+      "dates": [
+        "01/12/2026"
+      ]
+    },
+    {
+      "name": "Supplementary List of Business-2",
+      "type": "S2",
+      "dates": []
+    },
+    {
+      "name": "Supplementary List of Business-3",
+      "type": "S3",
+      "dates": []
+    }
+  ],
+  "bulletin1Dates": {
+    "name": "Bulletin-I",
+    "dates": [
+      "03/12/2026",
+      "03/12/2026",
+      "01/12/2026",
+      "01/12/2026"
+    ]
+  },
+  "bulletin2Dates": {
+    "name": "Bulletin-II",
+    "dates": [
+      "17/12/2026",
+      "16/12/2026",
+      "15/12/2026",
+      "14/12/2026",
+      "11/12/2026",
+      "10/12/2026",
+      "09/12/2026",
+      "08/12/2026",
+      "07/12/2026",
+      "05/12/2026",
+      "04/12/2026",
+      "03/12/2026",
+      "02/12/2026",
+      "01/12/2026"
+    ]
+  },
+  "questionListDates": {
+    "name": "Questions List",
+    "dates": [
+      "23.12.2026",
+      "22.12.2026",
+      "21.12.2026"
+    ]
+  },
+  "synopsisDates": {
+    "name": "Synopsis",
+    "dates": [
+      "03/12/2026",
+      "01/12/2026"
+    ]
+  },
+  "papersToBeLaidDates": {
+    "name": "Papers To Be Laid",
+    "dates": [
+      "03/12/2026",
+      "03/12/2026",
+      "01/12/2026",
+      "01/12/2026"
+    ]
+  }
+}

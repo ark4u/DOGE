@@ -1,0 +1,40 @@
+{
+  "listOfBusinessUrls": [
+    {
+      "type": "N",
+      "url": "https://sansad.in/getFile/dms/fetch/face35de-6271-45d2-af6d-b1ff586bf55e?source=dsp2",
+      "name": "List Of Business",
+      "date": "03/12/2026"
+    }
+  ],
+  "bulletin1Url": {
+    "name": "Bulletin-I",
+    "date": "03/12/2026",
+    "url": "https://sansad.in/getFile/dms/fetch/69539d42-a75d-4c91-866d-01bdc5da9fe3?source=dsp2",
+    "fileType": "PDF"
+  },
+  "bulletin2Url": {
+    "name": "Bulletin-II",
+    "date": "03/12/2026",
+    "url": "https://sansad.in/getFile/dms/fetch/f73dabcb-b29b-4a86-8f18-75f73f86df6e?source=dsp2",
+    "fileType": "PDF"
+  },
+  "questionListUrl": {
+    "name": "Questions List",
+    "date": "03/12/2026",
+    "url": null,
+    "fileType": null
+  },
+  "synopsisUrl": {
+    "name": "Synopsis",
+    "date": "03/12/2026",
+    "url": "https://sansad.in/getFile/dms/fetch/392cd23f-651e-4d63-b6c3-578b88a94e7b?source=dsp2",
+    "fileType": "PDF"
+  },
+  "papersToBeLaidUrl": {
+    "name": "Papers To Be Laid",
+    "date": "03/12/2026",
+    "url": "https://sansad.in/getFile/dms/fetch/db894be2-0b9d-47a1-8680-51060668eb47?source=dsp2",
+    "fileType": "PDF"
+  }
+}

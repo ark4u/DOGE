@@ -1,0 +1,28 @@
+{
+  "listOfBusinessUrls": [],
+  "bulletin1Url": {
+    "name": null,
+    "date": null,
+    "url": null,
+    "fileType": null
+  },
+  "bulletin2Url": null,
+  "questionListUrl": {
+    "name": "Questions List",
+    "date": "18/12/2026",
+    "url": null,
+    "fileType": null
+  },
+  "synopsisUrl": {
+    "name": null,
+    "date": null,
+    "url": null,
+    "fileType": null
+  },
+  "papersToBeLaidUrl": {
+    "name": null,
+    "date": null,
+    "url": null,
+    "fileType": null
+  }
+}

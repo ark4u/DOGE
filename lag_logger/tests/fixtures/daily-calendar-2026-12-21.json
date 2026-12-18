@@ -1,0 +1,28 @@
+{
+  "listOfBusinessUrls": [],
+  "bulletin1Url": {
+    "name": null,
+    "date": null,
+    "url": null,
+    "fileType": null
+  },
+  "bulletin2Url": null,
+  "questionListUrl": {
+    "name": "Questions List",
+    "date": "21/12/2026",
+    "url": "https://sansad.in/getFile/dms/fetch/264810bd-4375-40dd-a4d3-a4538d6ce162?source=dsp2",
+    "fileType": null
+  },
+  "synopsisUrl": {
+    "name": null,
+    "date": null,
+    "url": null,
+    "fileType": null
+  },
+  "papersToBeLaidUrl": {
+    "name": null,
+    "date": null,
+    "url": null,
+    "fileType": null
+  }
+}
