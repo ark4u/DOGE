@@ -27,8 +27,9 @@ test("Sessions lead to a Session's Sitting periods and Recess, and on to a Sitti
   await page.getByRole("link", { name: "Tue, 1 Dec" }).click();
   await expect(page.getByRole("heading", { name: "Tuesday, 1 December 2026" })).toBeVisible();
   await expect(page.getByText("Sitting period 2, 30 Nov – 3 Dec 2026")).toBeVisible();
-  // The calendar, the debates, the Bills list, the day's attendance list and the Questions.
-  await expect(page.getByRole("link", { name: /Source: Lok Sabha Secretariat/ })).toHaveCount(5);
+  // The calendar, the debates, the Bills list, the day's papers, its uncorrected debates, its
+  // attendance list and the Questions.
+  await expect(page.getByRole("link", { name: /Source: Lok Sabha Secretariat/ })).toHaveCount(7);
 });
 
 for (const [date, why] of [

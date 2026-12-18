@@ -1,12 +1,54 @@
 // The read API (FastAPI) is the only thing that reads the database; pages ask it on the server.
 import { connection } from "next/server";
 
-export type SittingDay = { date: string; lok_sabha: number; session: number };
 export type Source = { credit: string; url: string; fetched_at: string };
+
+// A file the Secretariat published, linked rather than copied: when it was first seen listed
+// (null when it was found late, on the first read of its day after the day), and when
+// another file was last seen in its place.
+export type Published = { url: string; first_seen_at: string | null; replaced_at: string | null };
+export type PaperKind =
+  | "list_of_business"
+  | "revised_list_of_business"
+  | "supplementary_list_of_business"
+  | "bulletin_1"
+  | "bulletin_2";
+// `number` is a supplementary List of Business's number, or the place of a second or later
+// file listed as the day's List of Business or revised list.
+export type Paper = Published & { kind: PaperKind; number: number | null };
+// An hour's uncorrected debate, by the hour it covers ("11:00:00" to "12:00:00", IST).
+export type DebateHour = Published & { starts: string; ends: string };
+export type DayPapers = {
+  date: string;
+  papers: Paper[];
+  // Of the List of Business and the Bulletins Part I and II, those not seen yet.
+  waiting: PaperKind[];
+  uncorrected_debates: DebateHour[];
+  uncorrected_full_day: Published | null;
+  // The day's calendar of papers and list of uncorrected debates, as last fetched; null until first read.
+  source: Source | null;
+  uncorrected_debates_source: Source | null;
+  // sansad.in's own page whose calendar lists each day's papers, for a day not read here.
+  papers_page: string;
+};
+// Sansad TV 1, at the address sansad.in's own settings give.
+export type LiveVideo = { url: string; source: Source };
+// One of four, from the calendar: never whether the House is sitting at this moment.
+export type DayState = "sitting_day" | "no_sitting" | "recess" | "outside_session";
 export type Today = {
   date: string;
-  is_sitting_day: boolean;
-  next_sitting_day: SittingDay | null;
+  state: DayState;
+  session: number | null;
+  sitting_period: SittingPeriod | null;
+  recess: Recess | null;
+  // On a Sitting day: its place among its Session's Sitting days, its papers so far and the live video.
+  sitting_day: { number: number; of: number } | null;
+  papers: DayPapers | null;
+  live_video: LiveVideo | null;
+  // The first Sitting day after today, with what is published for it so far.
+  next_sitting: { date: string; session: number; days_away: number; papers: DayPapers } | null;
+  // Outside any Session: the next one, once its Sitting days are announced.
+  next_session: { session: number; first_date: string; last_date: string } | null;
   source: Source | null;
 };
 
@@ -19,12 +61,13 @@ export type SessionSummary = {
 };
 // The calendar schedules Sitting days; each Session's debate dates show its Sittings.
 export type Sessions = { sessions: SessionSummary[]; source: Source | null; debates_source: Source | null };
+export type Recess = { after_sitting_period: number; first_date: string; last_date: string };
 export type Session = {
   session: number;
   first_date: string;
   last_date: string;
   sitting_periods: (SittingPeriod & { sittings: string[]; scheduled: string[] })[];
-  recesses: { after_sitting_period: number; first_date: string; last_date: string }[];
+  recesses: Recess[];
   // Sitting days on which the House did not sit, by its debates.
   not_held: string[];
   source: Source | null;
@@ -62,6 +105,8 @@ export type Sitting = {
   attendance: SittingAttendance | null;
   // The Questions answered that day; null until Questions are loaded.
   questions: SittingQuestions | null;
+  // The day's papers and uncorrected debates, as collected while it was watched.
+  papers: DayPapers;
 };
 
 // "LS" is the Lok Sabha, "RS" the Rajya Sabha.

@@ -1,13 +1,16 @@
 // A Sitting: its date, Session and Sitting period, the Bills introduced in or passed by
-// the Lok Sabha that day, its Attendance and the Questions answered that day. Later
-// tickets add its papers and debate items.
+// the Lok Sabha that day, its official papers and uncorrected debates (as Today listed
+// them), its Attendance and the Questions answered that day. Later tickets add its
+// debate items.
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { findSitting } from "@/lib/api";
 import { stageTitle } from "@/lib/bills";
-import { formatDate, formatRange } from "@/lib/dates";
+import { formatDate, formatIstTime, formatRange } from "@/lib/dates";
 import { format, getMessages, list } from "@/lib/messages";
 import { BillList, BillSources } from "../../BillList";
+import { DebateHours, PaperButtons, PaperSources } from "../../DayPapers";
+import { Formatted } from "../../Formatted";
 import { SittingAttendance } from "../../SittingAttendance";
 import { SittingQuestions } from "../../SittingQuestions";
 import { SourceNote } from "../../SourceNote";
@@ -18,6 +21,7 @@ export default async function SittingPage({ params }: PageProps<"/sittings/[date
   if (!sitting) notFound();
 
   const period = sitting.sitting_period;
+  const papers = sitting.papers;
   const stagesToday = new Map(sitting.bills.map((moved) => [moved.bill.slug, moved.stages]));
   return (
     <>
@@ -44,6 +48,32 @@ export default async function SittingPage({ params }: PageProps<"/sittings/[date
       {sitting.source && <SourceNote source={sitting.source} />}
       {sitting.debates_source && <SourceNote source={sitting.debates_source} fetchedAt={m.source.debatesFetchedAt} />}
       {sitting.bills.length > 0 && <BillSources sources={sitting.bills_sources} />}
+
+      <h2 className="section-title">{m.papers.title}</h2>
+      {papers.source ? (
+        <PaperButtons papers={papers} waiting label={m.papers.title} />
+      ) : (
+        <p className="sub">
+          <Formatted
+            message={m.papers.notCollected}
+            values={{ calendar: <a href={papers.papers_page}>{m.papers.calendar}</a> }}
+          />
+        </p>
+      )}
+      {papers.uncorrected_debates_source && (
+        <>
+          <h2 className="section-title">{m.papers.debatesTitle}</h2>
+          {papers.uncorrected_debates.length || papers.uncorrected_full_day ? (
+            <DebateHours papers={papers} usualHours={false} label={m.papers.debatesTitle} />
+          ) : (
+            <p className="sub">
+              {format(m.papers.noDebates, { time: formatIstTime(papers.uncorrected_debates_source.fetched_at) })}
+            </p>
+          )}
+        </>
+      )}
+      <PaperSources papers={papers} />
+
       {sitting.attendance ? (
         <SittingAttendance attendance={sitting.attendance} />
       ) : (

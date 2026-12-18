@@ -39,6 +39,10 @@ OFFICE_PAGES = ("speaker-2026-12-18.json", "deputy-speaker-2026-12-18.json", "le
 ATTENDANCE = "attendance-2026-12-18.json"
 # Every Member's list of Questions, one answer per line, by Member number; gzipped.
 QUESTIONS = "questions-2026-12-19.json.gz"
+# Calendars of papers and lists of uncorrected debates for the days the Today tests watch.
+PAPERS = "day-papers-2026-12-19.json"
+# The Lok Sabha's home page, whose settings give its live video.
+HOME = "lok-sabha-home-2026-12-19.json"
 BILLS_LS = "bills-lok-sabha-2026-12-18.json"
 # The two Rajya Sabha lists: its Bills passed by the Lok Sabha, and by the Rajya Sabha,
 # since the 18th Lok Sabha first sat.
@@ -101,6 +105,31 @@ def saved_attendance() -> list[SavedResponse]:
 def saved_questions() -> list[SavedResponse]:
     """Fresh copies of every Member's saved list of Questions."""
     return SavedResponse.from_file(FIXTURES / QUESTIONS)
+
+
+def saved_papers() -> list[SavedResponse]:
+    """Fresh copies of the saved calendars of papers and lists of uncorrected debates."""
+    return SavedResponse.from_file(FIXTURES / PAPERS)
+
+
+def day_papers_url(day: str) -> str:
+    """The calendar of papers for a day, written YYYY-MM-DD."""
+    year, month, number = (int(part) for part in day.split("-"))
+    return f"https://sansad.in/api_ls/ppHome/DailyCalendar?month={month}&year={year}&day={number}&locale=en"
+
+
+def uncorrected_debates_url(session: int, day: str) -> str:
+    """The list of a Sitting's uncorrected debates, the day written YYYY-MM-DD."""
+    year, month, number = day.split("-")
+    return (
+        f"https://sansad.in/api_ls/debate/uncorrected-debate-pdfs?lsno=18&sessionNo={session}"
+        f"&debateDate={number}/{month}/{year}&locale=en"
+    )
+
+
+def saved_answer(url: str) -> SavedResponse:
+    """A fresh copy of the saved answer for a calendar of papers or a list of debates."""
+    return next(r for r in saved_papers() if r.url == url)
 
 
 @pytest.fixture(scope="session")

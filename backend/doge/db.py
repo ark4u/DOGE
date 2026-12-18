@@ -92,6 +92,20 @@ QUESTIONS_SOURCES = "questions/"
 QUESTIONS_SESSION_SOURCES = "questions/session-"
 
 
+def day_papers_source(day: date) -> str:
+    """Each day's calendar of papers is read on its own, so each has its own row."""
+    return f"day_papers/{day.isoformat()}"
+
+
+def uncorrected_debates_source(day: date) -> str:
+    """Each day's list of uncorrected debates is read on its own, so each has its own row."""
+    return f"uncorrected_debates/{day.isoformat()}"
+
+
+# The Lok Sabha's home page on sansad.in, whose settings give its live video's address.
+LIVE_VIDEO = "live_video"
+
+
 # A date on which the Lok Sabha is scheduled to sit, according to its official calendar.
 # `held` says whether it sat, by its Session's debate dates: null while the day is still
 # to come or its debates may not have been released yet.
@@ -250,6 +264,41 @@ attendance = Table(
     Column("date", Date, primary_key=True),
     Column("code", Text, nullable=False),
     CheckConstraint("code IN ('S', 'S*', 'S#', 'NS', 'NS@', 'NR')", name="attendance_code"),
+)
+
+# One of a Sitting day's official papers (doge.sansad.PaperKind), as a link to the
+# Secretariat's PDF: never a copy of it (ADR 0004). `part` tells apart papers of one kind
+# on one day: a supplementary List of Business's number; the place of a second or later
+# file listed as the day's List of Business or revised list ("2"); an uncorrected debate's
+# hour ("11:00-12:00", IST) or "full_day"; it is empty for the others. `first_seen_at` is the
+# fetch that first listed the paper, and stays when the Secretariat later puts another
+# file in its place: `url` then changes, and `replaced_at` is the fetch that saw it.
+# `found_late` marks a paper found on the first read of its day, after the day (a
+# back-fill): its `first_seen_at` says nothing about when it came out, and is not shown.
+day_paper = Table(
+    "day_paper",
+    metadata,
+    Column("date", Date, primary_key=True),
+    Column("kind", Text, primary_key=True),
+    Column("part", Text, primary_key=True, server_default=""),
+    Column("url", Text, nullable=False),
+    Column("first_seen_at", DateTime(timezone=True), nullable=False),
+    Column("replaced_at", DateTime(timezone=True)),
+    Column("found_late", Boolean, nullable=False, server_default="false"),
+    CheckConstraint(
+        "kind IN ('list_of_business', 'revised_list_of_business', 'supplementary_list_of_business', "
+        "'bulletin_1', 'bulletin_2', 'uncorrected_debate')",
+        name="day_paper_kind",
+    ),
+)
+
+# A House's live video, at the address sansad.in's own settings give for it. Its source
+# is record_source's LIVE_VIDEO row.
+live_video = Table(
+    "live_video",
+    metadata,
+    Column("house", Text, primary_key=True),
+    Column("url", Text, nullable=False),
 )
 
 # A Bill introduced in the 18th Lok Sabha, or introduced in the Rajya Sabha and taken up
