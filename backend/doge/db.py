@@ -4,11 +4,14 @@ how the loader and the read API name its tables."""
 from __future__ import annotations
 
 from sqlalchemy import (
+    ARRAY,
     BigInteger,
+    Boolean,
     Column,
     Date,
     DateTime,
     Engine,
+    ForeignKey,
     Identity,
     Integer,
     LargeBinary,
@@ -16,6 +19,7 @@ from sqlalchemy import (
     SmallInteger,
     Table,
     Text,
+    UniqueConstraint,
     create_engine,
 )
 
@@ -44,6 +48,8 @@ record_source = Table(
 )
 
 SITTING_DAYS = "sitting_day"
+MEMBERS = "member"
+VACANT_SEATS = "vacant_constituency"
 
 # A date on which the Lok Sabha is scheduled to sit, according to its official calendar.
 sitting_day = Table(
@@ -52,6 +58,71 @@ sitting_day = Table(
     Column("lok_sabha", SmallInteger, primary_key=True),
     Column("date", Date, primary_key=True),
     Column("session", SmallInteger, nullable=False),
+)
+
+
+# A Party, or Independent, as sansad.in names it.
+party = Table(
+    "party",
+    metadata,
+    Column("id", Integer, Identity(), primary_key=True),
+    Column("name", Text, nullable=False, unique=True),
+    Column("short_name", Text, nullable=False),
+)
+
+# A human being who takes part in the Lok Sabha, numbered as sansad.in numbers them
+# (mpsno), the same in every Lok Sabha. Nothing personal is kept (ADR 0004).
+person = Table(
+    "person",
+    metadata,
+    Column("mpsno", Integer, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("lok_sabhas", ARRAY(SmallInteger), nullable=False),
+    # Where sansad.in publishes the official photo; our own copy is in `photo`.
+    Column("photo_url", Text),
+)
+
+constituency = Table(
+    "constituency",
+    metadata,
+    Column("id", Integer, Identity(), primary_key=True),
+    Column("state", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("slug", Text, nullable=False, unique=True),
+    UniqueConstraint("state", "name"),
+)
+
+# One Person holding one Constituency in a Lok Sabha. `sitting` says whether the
+# Member was in sansad.in's list of sitting Members at the last load.
+member = Table(
+    "member",
+    metadata,
+    Column("id", Integer, Identity(), primary_key=True),
+    Column("lok_sabha", SmallInteger, nullable=False),
+    Column("mpsno", Integer, ForeignKey("person.mpsno"), nullable=False),
+    Column("constituency_id", Integer, ForeignKey("constituency.id"), nullable=False),
+    Column("slug", Text, nullable=False, unique=True),
+    Column("sitting", Boolean, nullable=False),
+    UniqueConstraint("lok_sabha", "mpsno", "constituency_id"),
+)
+
+# A Member's Party on the date of a load: Party history is built from these (ADR 0003).
+party_snapshot = Table(
+    "party_snapshot",
+    metadata,
+    Column("member_id", Integer, ForeignKey("member.id"), primary_key=True),
+    Column("date", Date, primary_key=True),
+    Column("party_id", Integer, ForeignKey("party.id"), nullable=False),
+)
+
+# Our own copies of official Member photos, by the address they came from (ADR 0004).
+photo = Table(
+    "photo",
+    metadata,
+    Column("url", Text, primary_key=True),
+    Column("media_type", Text, nullable=False),
+    Column("content", LargeBinary, nullable=False),
+    Column("fetched_at", DateTime(timezone=True), nullable=False),
 )
 
 

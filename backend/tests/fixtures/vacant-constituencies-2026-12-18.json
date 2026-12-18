@@ -1,0 +1,27 @@
+{
+ "url": "https://sansad.in/api_ls/member/vacantConstituency?loksabha=18&locale=en",
+ "fetched_at": "2026-12-18T10:17:06+05:30",
+ "status": 200,
+ "body": [
+  {
+   "constituency": "Basirhat",
+   "state": "West Bengal",
+   "remarks": null
+  },
+  {
+   "constituency": "Shillong",
+   "state": "Meghalaya",
+   "remarks": null
+  },
+  {
+   "constituency": "Srinagar",
+   "state": "Jammu and Kashmir",
+   "remarks": null
+  },
+  {
+   "constituency": "Tamluk",
+   "state": "West Bengal",
+   "remarks": null
+  }
+ ]
+}
