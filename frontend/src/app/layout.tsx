@@ -26,6 +26,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           <span className="tagline">{m.site.tagline}</span>
           <nav>
             <Link href="/sessions">{m.nav.sessions}</Link>
+            <Link href="/ministries">{m.nav.ministries}</Link>
             <Link className="find" href="/members">
               {m.nav.findYourMp}
             </Link>

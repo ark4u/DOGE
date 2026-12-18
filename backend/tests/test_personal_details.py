@@ -1,5 +1,5 @@
-"""Personal details in sansad.in's Member answers never reach DOGE's database, not
-even its raw archive (ADR 0004).
+"""Personal details in sansad.in's answers about people never reach DOGE's database,
+not even its raw archive (ADR 0004).
 
 These tests read every table whole, because the promise is about everything stored.
 """
@@ -11,9 +11,9 @@ import json
 import pytest
 from sqlalchemy import Engine, text
 
-from doge.loader import load_members
+from doge.loader import load_members, load_offices
 from doge.sansad import FetchFailed, SavedResponse, ShapeChanged
-from tests.conftest import FETCHED, MEMBERS, VACANT, Site, saved
+from tests.conftest import FETCHED, MEMBERS, VACANT, Site, saved, saved_offices
 
 # The personal fields sansad.in's Member list carries today, plus a new one it might add.
 PERSONAL = {
@@ -72,6 +72,43 @@ def test_personal_fields_are_dropped_before_anything_is_stored(engine: Engine) -
         assert {field: archived[field] for field in PERSONAL} == dict.fromkeys(PERSONAL)
     page = site.get("/members/4022-rajahmundry-andhra-pradesh", FETCHED)
     assert_nothing_personal(str(page))
+
+
+def test_personal_fields_in_the_answers_about_offices_are_dropped_too(engine: Engine) -> None:
+    council, *histories = saved_offices()[:-3]
+    for minister in council.body:
+        minister.update(
+            emailList=["PERSONAL-minister@example.com"],
+            localPhoneList=["PERSONAL-01123000003"],
+            permanentPhoneList=["PERSONAL-9800000002"],
+        )
+    for history in histories:
+        for position in history.body:
+            position["mobile"] = "PERSONAL-9800000003"  # a field sansad.in might add
+    pages = [
+        SavedResponse(
+            page.url,
+            page.fetched_at,
+            page.status,
+            content=page.raw()
+            .replace(b'"email": null', b'"email": "PERSONAL-officer@example.com"')
+            .replace(b'"phoneLocal": null', b'"phoneLocal": "PERSONAL-01123000004"')
+            .replace(b'"phonePermanent": null', b'"phonePermanent": "PERSONAL-9800000004"'),
+        )
+        for page in saved_offices()[-3:]
+    ]
+    assert all(b"PERSONAL" in page.raw() for page in pages)
+    site = Site(engine, saved(MEMBERS), saved(VACANT), council, *histories, *pages)
+
+    load_members(engine, site.client(FETCHED))
+    load_offices(engine, site.client(FETCHED))
+
+    stored = everything_stored(engine)
+    assert "Nirmala Sitharaman" in stored
+    assert "Om Birla" in stored
+    assert_nothing_personal(stored)
+    for path in ("/people/rs-2288-nirmala-sitharaman", "/members/4716-kota-rajasthan", "/ministries"):
+        assert_nothing_personal(str(site.get(path, FETCHED)))
 
 
 @pytest.mark.parametrize(

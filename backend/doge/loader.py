@@ -3,6 +3,9 @@
 Run it with `python -m doge.loader` (reads DATABASE_URL) to run every step, or name
 the steps to run: `python -m doge.loader members photos`. For browser tests,
 `--replay FILE` answers from saved responses instead of asking sansad.in.
+
+Facts the sources do not give exactly, such as an Office with no end date, are
+reported as warnings in the log, never guessed.
 """
 
 from __future__ import annotations
@@ -11,24 +14,32 @@ import argparse
 import logging
 import os
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 
-from sqlalchemy import Connection, Engine, Table, delete, func, insert, select, update
+from sqlalchemy import Connection, Engine, Table, delete, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as upsert
 
-from doge import CONSTITUENCIES, LOK_SABHA
+from doge import CONSTITUENCIES, FIRST_SITTING, LOK_SABHA
 from doge.archive import RawArchive
 from doge.clock import IST, clock_from_env
 from doge.db import (
+    DEPUTY_SPEAKER,
+    LEADER_OF_THE_OPPOSITION,
     MEMBERS,
+    MINISTERS,
     SITTING_DAYS,
+    SPEAKER,
     VACANT_CONSTITUENCIES,
     constituency,
     make_engine,
     member,
+    ministry,
+    office,
+    office_ministry,
     party,
     party_snapshot,
     person,
@@ -37,8 +48,23 @@ from doge.db import (
     sitting_day,
     sitting_period,
 )
+from doge.offices import (
+    MinisterLevel,
+    Ministry,
+    OfficeKind,
+    Period,
+    held_periods,
+    ministerial_offices,
+    prime_ministers_terms,
+)
 from doge.sansad import (
+    CouncilMinister,
+    Fetched,
+    House,
     HttpTransport,
+    OfficeHolders,
+    OfficePage,
+    Position,
     ReplayTransport,
     SavedResponse,
     SessionDates,
@@ -46,6 +72,7 @@ from doge.sansad import (
     SourceClient,
     SourceError,
     Transport,
+    profile_url,
 )
 from doge.slugs import slugify
 
@@ -245,13 +272,213 @@ def load_members(engine: Engine, client: SourceClient) -> int:
     return len(members.value)
 
 
+# The Offices the Lok Sabha's own pages list, and where each one's source is recorded.
+OFFICE_PAGES: Mapping[OfficeKind, tuple[OfficePage, str]] = {
+    OfficeKind.SPEAKER: (OfficePage.SPEAKER, SPEAKER),
+    OfficeKind.DEPUTY_SPEAKER: (OfficePage.DEPUTY_SPEAKER, DEPUTY_SPEAKER),
+    OfficeKind.LEADER_OF_THE_OPPOSITION: (OfficePage.LEADER_OF_THE_OPPOSITION, LEADER_OF_THE_OPPOSITION),
+}
+
+# The levels a Minister's rank in the Council of Ministers list can stand for.
+RANK_LEVELS: Mapping[str, frozenset[MinisterLevel]] = {
+    "Prime Minister": frozenset({MinisterLevel.PRIME_MINISTER}),
+    "Cabinet Minister": frozenset({MinisterLevel.CABINET_MINISTER}),
+    "Minister of State": frozenset(
+        {MinisterLevel.MINISTER_OF_STATE_INDEPENDENT_CHARGE, MinisterLevel.MINISTER_OF_STATE}
+    ),
+}
+
+
+@dataclass(frozen=True)
+class _Office:
+    holder: tuple[House, int]
+    kind: OfficeKind
+    level: MinisterLevel | None
+    period: Period
+    ministries: tuple[Ministry, ...]
+    source_url: str
+    fetched_at: datetime
+
+
+def load_offices(engine: Engine, client: SourceClient) -> int:
+    """Replace the Offices held during the 18th Lok Sabha with those the sources give
+    now, and return how many were loaded: Ministers with their levels and Ministries,
+    the Speaker, the Deputy Speaker and the Leader of the Opposition.
+
+    Who is a Minister today comes from the Council of Ministers list. The dates, levels
+    and Ministries of ministerial Offices come from position histories, read for every
+    Member of the 18th Lok Sabha (a former Minister is in no other list), every
+    Minister in the list, and everyone who held a ministerial Office at the last load.
+    The other Offices come from their pages on the Lok Sabha's site. A Minister who
+    sits in the Rajya Sabha is added as a Person with no Lok Sabha Membership.
+
+    An Office whose dates the sources do not give exactly is reported and not loaded,
+    and so is one held by a Person the Member list does not name: run the members step
+    first. Every answer is read and checked before anything is written, so one that
+    cannot be trusted fails loudly and leaves the Offices already loaded untouched.
+    """
+    council = client.council_of_ministers()
+    pages = {kind: client.office_holders(page) for kind, (page, _) in OFFICE_PAGES.items()}
+    ministers = {(m.house, m.number): m for m in council.value}
+    with engine.connect() as connection:
+        earlier = connection.execute(
+            select(person.c.mpsno, person.c.rs_mpsno)
+            .distinct()
+            .join(office, office.c.person_id == person.c.id)
+            .where(office.c.kind == OfficeKind.MINISTER)
+        ).all()
+        members = set(connection.execute(select(member.c.mpsno).where(member.c.lok_sabha == LOK_SABHA)).scalars())
+    holders = sorted(
+        set(ministers)
+        | {(House.LOK_SABHA, number) for number in members}
+        | {(House.LOK_SABHA, ls) if ls is not None else (House.RAJYA_SABHA, rs) for ls, rs in earlier}
+    )
+    histories = {holder: client.positions_held(*holder) for holder in holders}
+
+    prime_minister = next((key for key, m in ministers.items() if m.rank == "Prime Minister"), None)
+    if prime_minister is None:
+        log.warning("The Council of Ministers list names no Prime Minister")
+    terms = prime_ministers_terms(_pairs(histories[prime_minister].value)) if prime_minister else []
+    offices = [o for holder, fetched in histories.items() for o in _ministerial(holder, ministers, fetched, terms)]
+    offices += [o for kind, fetched in pages.items() for o in _office_holders(kind, fetched)]
+    for holder in sorted({o.holder for o in offices if o.holder[0] is House.LOK_SABHA and o.holder[1] not in members}):
+        log.warning("%s %d holds an Office but is not a Member of the 18th Lok Sabha; it is left out", *holder)
+    offices = [o for o in offices if o.holder[0] is House.RAJYA_SABHA or o.holder[1] in members]
+
+    with engine.begin() as connection:
+        people = {(House.LOK_SABHA, number): id_ for number, id_ in connection.execute(
+            select(person.c.mpsno, person.c.id).where(person.c.mpsno.is_not(None))
+        ).all()}  # fmt: skip
+        rajya_sabha = [m for m in council.value if m.house is House.RAJYA_SABHA]
+        if rajya_sabha:
+            statement = upsert(person).values(
+                [{"rs_mpsno": m.number, "name": m.name, "photo_url": m.photo_url} for m in rajya_sabha]
+            )
+            returned = connection.execute(
+                statement.on_conflict_do_update(
+                    index_elements=["rs_mpsno"], set_={c: statement.excluded[c] for c in ("name", "photo_url")}
+                ).returning(person.c.rs_mpsno, person.c.id)
+            ).all()
+            people |= {(House.RAJYA_SABHA, number): id_ for number, id_ in returned}
+        people |= {(House.RAJYA_SABHA, number): id_ for number, id_ in connection.execute(
+            select(person.c.rs_mpsno, person.c.id).where(person.c.rs_mpsno.is_not(None))
+        ).all() if (House.RAJYA_SABHA, number) not in people}  # fmt: skip
+        named = {m.slug: m for o in offices for m in o.ministries}
+        ministry_ids = {
+            slug: id_
+            for (slug,), id_ in _upsert_ids(
+                connection, ministry, key=("slug",), rows=[{"slug": m.slug, "name": m.name} for m in named.values()]
+            ).items()
+        }
+        connection.execute(delete(office))
+        for o in offices:
+            office_id = connection.execute(
+                insert(office)
+                .values(
+                    person_id=people[o.holder],
+                    kind=o.kind,
+                    level=o.level,
+                    first_date=o.period.first,
+                    last_date=o.period.last,
+                    source_url=o.source_url,
+                    fetched_at=o.fetched_at,
+                )
+                .returning(office.c.id)
+            ).scalar_one()
+            if o.ministries:
+                connection.execute(
+                    insert(office_ministry),
+                    [{"office_id": office_id, "ministry_id": ministry_ids[m.slug]} for m in o.ministries],
+                )
+        _record_source(connection, MINISTERS, council.url, council.fetched_at)
+        for kind, fetched in pages.items():
+            _record_source(connection, OFFICE_PAGES[kind][1], fetched.url, fetched.fetched_at)
+    return len(offices)
+
+
+def _pairs(history: list[Position]) -> list[tuple[str, str]]:
+    return [(p.period, p.position) for p in history]
+
+
+def _ministerial(
+    holder: tuple[House, int],
+    ministers: Mapping[tuple[House, int], CouncilMinister],
+    fetched: Fetched[list[Position]],
+    terms: list[date],
+) -> list[_Office]:
+    """The ministerial Offices in one Person's position history, checked against the
+    Council of Ministers list, with what cannot be trusted reported and left out."""
+    who = f"{holder[0]} {holder[1]}"
+    read = ministerial_offices(_pairs(fetched.value), FIRST_SITTING, terms)
+    for doubt in read.doubts:
+        log.warning("%s: %s, so it is left out: %r, %r", who, doubt.reason, doubt.period, doubt.position)
+    found = read.offices
+    current = [o for o in found if o.period.last is None]
+    minister = ministers.get(holder)
+    if minister is None and current:
+        for o in current:
+            log.warning(
+                "%s is not in the Council of Ministers list, but their position history gives no end to their "
+                "Office as %s since %s; it is left out until an end date is published",
+                who, o.portfolio.level, o.period.first,
+            )  # fmt: skip
+        found = [o for o in found if o.period.last is not None]
+    elif minister is not None and not current:
+        log.warning(
+            "%s (%s) is a %s in the Council of Ministers list, but their position history gives no "
+            "Office they hold now with exact dates",
+            who, minister.name, minister.rank,
+        )  # fmt: skip
+    elif minister is not None:
+        for o in current:
+            if o.portfolio.level not in RANK_LEVELS[minister.rank]:
+                log.warning(
+                    "%s (%s) is a %s in the Council of Ministers list, but their position history makes them %s; "
+                    "the position history is loaded",
+                    who, minister.name, minister.rank, o.portfolio.level,
+                )  # fmt: skip
+    return [
+        _Office(
+            holder,
+            OfficeKind.MINISTER,
+            o.portfolio.level,
+            o.period,
+            o.portfolio.ministries,
+            profile_url(*holder),
+            fetched.fetched_at,
+        )
+        for o in found
+    ]
+
+
+def _office_holders(kind: OfficeKind, fetched: Fetched[OfficeHolders]) -> list[_Office]:
+    offices = []
+    for holder in fetched.value.present + fetched.value.former:
+        if holder.number is None:
+            if holder in fetched.value.present:
+                log.info("%s: no present holder: %s", kind, holder.remarks or "the page names none")
+            continue
+        read = held_periods(holder.period, FIRST_SITTING)
+        for doubt in read.doubts:
+            log.warning(
+                "%s %s (%s %d): %s, so it is left out: %r",
+                kind, holder.name, House.LOK_SABHA, holder.number, doubt.reason, doubt.period,
+            )  # fmt: skip
+        offices += [
+            _Office((House.LOK_SABHA, holder.number), kind, None, period, (), fetched.url, fetched.fetched_at)
+            for period in read.offices
+        ]
+    return offices
+
+
 # Our copy of a photo is fetched again once it is this old, in case sansad.in has
 # replaced the photo at the same address.
 PHOTO_REFRESH = timedelta(days=30)
 
 
 def load_photos(engine: Engine, client: SourceClient) -> int:
-    """Keep our own copy of each sitting Member's official photo (ADR 0004).
+    """Keep our own copy of the official photo of each sitting Member and each Person
+    who holds or held an Office (ADR 0004).
 
     A photo is fetched when we have no copy from its current address, or when our
     copy is older than PHOTO_REFRESH. Copies no Person points to any more are
@@ -259,13 +486,16 @@ def load_photos(engine: Engine, client: SourceClient) -> int:
     reported together at the end, and the copy already held is kept.
     """
     fresh = select(photo.c.url).where(photo.c.fetched_at > client.clock.now() - PHOTO_REFRESH)
+    shown = or_(
+        person.c.mpsno.in_(select(member.c.mpsno).where(member.c.sitting)),
+        person.c.id.in_(select(office.c.person_id)),
+    )
     with engine.connect() as connection:
         urls = list(
             connection.execute(
                 select(person.c.photo_url)
                 .distinct()
-                .join(member, member.c.mpsno == person.c.mpsno)
-                .where(member.c.sitting, person.c.photo_url.is_not(None), person.c.photo_url.not_in(fresh))
+                .where(shown, person.c.photo_url.is_not(None), person.c.photo_url.not_in(fresh))
                 .order_by(person.c.photo_url)
             ).scalars()
         )
@@ -289,7 +519,7 @@ def load_photos(engine: Engine, client: SourceClient) -> int:
             delete(photo).where(photo.c.url.not_in(select(person.c.photo_url).where(person.c.photo_url.is_not(None))))
         )
     if failures:
-        raise ExceptionGroup(f"{len(failures)} of {len(urls)} Member photos could not be fetched", failures)
+        raise ExceptionGroup(f"{len(failures)} of {len(urls)} photos could not be fetched", failures)
     return len(urls)
 
 
@@ -319,7 +549,8 @@ def _record_source(connection: Connection, record_type: str, url: str, fetched_a
 STEPS: dict[str, tuple[Callable[[Engine, SourceClient], int], str]] = {
     "calendar": (load_calendar, "Sitting days of the 18th Lok Sabha"),
     "members": (load_members, "sitting Members of the 18th Lok Sabha"),
-    "photos": (load_photos, "new official Member photos"),
+    "offices": (load_offices, "Offices held during the 18th Lok Sabha"),
+    "photos": (load_photos, "new official photos"),
 }
 
 
@@ -335,7 +566,9 @@ def main() -> None:
     engine = make_engine(os.environ["DATABASE_URL"])
     clock = clock_from_env(os.environ.get("DOGE_FIXED_NOW"))
     transport: Transport = (
-        ReplayTransport([SavedResponse.from_file(path) for path in args.replay]) if args.replay else HttpTransport()
+        ReplayTransport([saved for path in args.replay for saved in SavedResponse.from_file(path)])
+        if args.replay
+        else HttpTransport()
     )
     # Saved responses ask nothing of sansad.in, so a replay need not wait between them.
     client = SourceClient(transport, RawArchive(engine), clock, min_interval_seconds=0 if args.replay else 2.0)

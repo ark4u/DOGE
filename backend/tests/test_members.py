@@ -174,6 +174,8 @@ def test_the_member_page_gives_the_register_entry_credited_to_its_source(engine:
             "url": "https://sansad.in/ls/members/biography/4022?from=members",
             "fetched_at": "2026-12-18T10:17:00+05:30",
         },
+        "person_slug": "4022-d-purandeswari",
+        "offices": [],
     }
 
 

@@ -49,6 +49,23 @@ export type Search = {
 export type StateBrief = { name: string; slug: string; constituencies: number; vacant: number };
 export type States = { states: StateBrief[]; sources: ListSources | null };
 export type State = { name: string; slug: string; constituencies: ConstituencyWithMember[]; sources: ListSources | null };
+export type OfficeKind = "minister" | "speaker" | "deputy_speaker" | "leader_of_the_opposition";
+export type MinisterLevel =
+  | "prime_minister"
+  | "cabinet_minister"
+  | "minister_of_state_independent_charge"
+  | "minister_of_state";
+export type MinistryBrief = { slug: string; name: string };
+// A dated position a Person holds; last_date is null while it is still held.
+export type Office = {
+  kind: OfficeKind;
+  level: MinisterLevel | null;
+  ministries: MinistryBrief[];
+  first_date: string;
+  last_date: string | null;
+  source: Source;
+};
+
 export type Member = {
   slug: string;
   mpsno: number;
@@ -60,7 +77,28 @@ export type Member = {
   photo: Source | null;
   profile_url: string;
   source: Source;
+  person_slug: string;
+  offices: Office[];
 };
+
+export type Membership = { slug: string; lok_sabha: number; constituency: Constituency; sitting: boolean };
+// "RS" is a Minister who sits in the Rajya Sabha: no Lok Sabha Membership, so no Record.
+export type Person = {
+  slug: string;
+  name: string;
+  house: "LS" | "RS";
+  photo: Source | null;
+  memberships: Membership[];
+  offices: Office[];
+  profile_url: string;
+  source: Source | null;
+};
+
+export type PersonBrief = { slug: string; name: string };
+export type MinistryHolder = { person: PersonBrief; level: MinisterLevel; first_date: string; source: Source };
+// Its Ministers today, most senior level first; the source is the Council of Ministers list.
+export type Ministry = { slug: string; name: string; ministers: MinistryHolder[]; source: Source | null };
+export type Ministries = { ministries: Ministry[]; source: Source | null };
 
 export function apiUrl(): string {
   return process.env.API_URL ?? "http://localhost:8000";
@@ -118,4 +156,16 @@ export function findState(slug: string): Promise<State | null> {
 
 export function findMember(id: string): Promise<Member | null> {
   return find<Member>(`/members/${encodeURIComponent(id)}`);
+}
+
+export function findPerson(slug: string): Promise<Person | null> {
+  return find<Person>(`/people/${encodeURIComponent(slug)}`);
+}
+
+export function getMinistries(): Promise<Ministries> {
+  return get<Ministries>("/ministries");
+}
+
+export function findMinistry(slug: string): Promise<Ministry | null> {
+  return find<Ministry>(`/ministries/${encodeURIComponent(slug)}`);
 }
