@@ -4,6 +4,10 @@ Run it with `python -m doge.loader` (reads DATABASE_URL) to run every step, or n
 the steps to run: `python -m doge.loader members photos`. For browser tests,
 `--replay FILE` answers from saved responses instead of asking sansad.in.
 
+The refresh schedule (docs/loader-schedule.md): every step once a day, and on Sitting
+days the papers step every 15 minutes, run as `python -m doge.loader
+--sitting-days-only papers`, which loads nothing on other days.
+
 Facts the sources do not give exactly, such as an Office with no end date, are
 reported as warnings in the log, never guessed.
 """
@@ -15,11 +19,12 @@ import logging
 import os
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import Connection, Engine, Table, delete, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as upsert
@@ -28,10 +33,12 @@ from doge import CONSTITUENCIES, FIRST_SITTING, LOK_SABHA
 from doge.archive import RawArchive
 from doge.bills import Bill, InCharge, Match, Names, describe, in_charge, merge, ministry_key, text_as_introduced
 from doge.clock import IST, clock_from_env
+from doge.clock import today as today_in_india
 from doge.db import (
     BILLS,
     DEPUTY_SPEAKER,
     LEADER_OF_THE_OPPOSITION,
+    LIVE_VIDEO,
     MEMBERS,
     MINISTERS,
     SITTING_DAYS,
@@ -43,7 +50,10 @@ from doge.db import (
     bill_document,
     bill_text,
     constituency,
+    day_paper,
+    day_papers_source,
     debate_dates_source,
+    live_video,
     make_engine,
     member,
     ministry,
@@ -57,6 +67,7 @@ from doge.db import (
     sitting,
     sitting_day,
     sitting_period,
+    uncorrected_debates_source,
 )
 from doge.offices import (
     MinisterialOffice,
@@ -76,11 +87,13 @@ from doge.sansad import (
     BillKind,
     BillRecord,
     CouncilMinister,
+    DayPaper,
     Fetched,
     House,
     HttpTransport,
     OfficeHolders,
     OfficePage,
+    PaperKind,
     Position,
     Rank,
     ReplayTransport,
@@ -93,6 +106,7 @@ from doge.sansad import (
     profile_url,
 )
 from doge.slugs import slugify
+from doge.today import classify, read_calendar
 
 # Named, not __name__, so `python -m doge.loader` logs as doge.loader too.
 log = logging.getLogger("doge.loader")
@@ -806,6 +820,185 @@ def _check_offices(codes: Mapping[int, Mapping[date, AttendanceCode]], offices: 
                 )  # fmt: skip
 
 
+# How far back the papers step reads Sitting days again: a Sitting's Bulletin Part I and
+# its uncorrected debates can appear after the day (the full day's debate a week or so
+# later, docs/research/parliament-data-sources.md).
+PAPERS_LOOK_BACK = timedelta(days=7)
+
+
+def load_papers(engine: Engine, client: SourceClient) -> int:
+    """Load the official papers of the Sitting days that matter today, and return how
+    many papers were seen for the first time. Those days are today, if it is a Sitting day;
+    the next Sitting day, whose papers come out ahead of it; and the Sitting days in the
+    PAPERS_LOOK_BACK before today. Each one's calendar of papers is read, and each one's
+    list of uncorrected debates once the day has come. Run the sessions step first.
+
+    A paper keeps the time it was first seen, unless it was found late (`_store_papers`).
+    When the Secretariat puts another file in its place, its address is updated and the
+    replacement noted. A paper an answer no longer lists is reported and kept, never
+    removed: a paper once published stays on the record. Every answer is read and
+    checked before anything is written, so one that cannot be trusted fails loudly and
+    leaves the papers already loaded untouched.
+    """
+    day = today_in_india(client.clock)
+    with engine.connect() as connection:
+        calendar = read_calendar(connection)
+    if not calendar.sitting_days:
+        log.warning("No Sitting days are loaded, so no papers are: run the sessions step first")
+        return 0
+    # The House can sit on a day its calendar does not list; such a day has papers too.
+    days = {**calendar.sitting_days, **calendar.sittings}
+    recent = sorted(d for d in days if day - PAPERS_LOOK_BACK <= d <= day)
+    coming = classify(day, calendar).next_sitting_day
+    watched = [*recent, *([coming.date] if coming else [])]
+    answers = [
+        *(_Papers(d, day_papers_source(d), CALENDAR_PAPERS, client.day_papers(d)) for d in watched),
+        *(
+            _Papers(d, uncorrected_debates_source(d), UNCORRECTED_DEBATES, client.uncorrected_debates(days[d], d))
+            for d in recent
+        ),
+    ]
+    with engine.begin() as connection:
+        return _store_papers(connection, answers)
+
+
+def load_past_papers(engine: Engine, client: SourceClient) -> int:
+    """Back-fill the papers of each Sitting before the papers step's PAPERS_LOOK_BACK
+    whose calendar of papers or list of uncorrected debates was never read, and return
+    how many papers were found. Each such day is read once: after that it is read again
+    by neither step. Its papers are all found late, so none shows a first-seen time.
+    Run the sessions step first.
+
+    Each day is stored on its own, so a day that cannot be read does not hold back the
+    others: it is left unread, to be tried on the next run, and every such failure is
+    raised together at the end.
+    """
+    day = today_in_india(client.clock)
+    with engine.connect() as connection:
+        sittings = read_calendar(connection).sittings
+        read = set(connection.execute(select(record_source.c.record_type)).scalars())
+    past = sorted(d for d in sittings if d < day - PAPERS_LOOK_BACK)
+    found = 0
+    failures: list[SourceError] = []
+    for d in past:
+        try:
+            answers = []
+            if day_papers_source(d) not in read:
+                answers.append(_Papers(d, day_papers_source(d), CALENDAR_PAPERS, client.day_papers(d)))
+            if uncorrected_debates_source(d) not in read:
+                answers.append(
+                    _Papers(d, uncorrected_debates_source(d), UNCORRECTED_DEBATES, client.uncorrected_debates(sittings[d], d))
+                )
+        except SourceError as e:
+            failures.append(e)
+            continue
+        if answers:
+            with engine.begin() as connection:
+                found += _store_papers(connection, answers)
+    if failures:
+        raise ExceptionGroup(f"the papers of {len(failures)} of {len(past)} past Sittings could not be read", failures)
+    return found
+
+
+def _store_papers(connection: Connection, answers: Sequence[_Papers]) -> int:
+    """Stores the papers the answers list, each kept from the first time it was seen, and
+    records each answer as its source. Returns how many papers were seen for the first time.
+
+    A paper found on the first read of its day, when that read came after the day, is
+    found late: it may have been out for days or years, so the time it was first seen says
+    nothing about when it came out, and is not shown."""
+    days = sorted({answer.day for answer in answers})
+    known = {
+        (row.date, row.kind, row.part): row
+        for row in connection.execute(select(day_paper).where(day_paper.c.date.in_(days)))
+    }
+    read_before = set(
+        connection.execute(
+            select(record_source.c.record_type).where(record_source.c.record_type.in_([a.source for a in answers]))
+        ).scalars()
+    )
+    seen = 0
+    for answer in answers:
+        fetched = answer.fetched
+        listed = {(answer.day, paper.kind, paper.part): paper for paper in fetched.value}
+        seen += len(listed.keys() - known.keys())
+        _report_paper_changes(
+            answer.day, listed, [row for (d, kind, _), row in known.items() if d == answer.day and kind in answer.kinds]
+        )
+        late = answer.source not in read_before and fetched.fetched_at.astimezone(IST).date() > answer.day
+        if listed:
+            statement = upsert(day_paper).values(
+                [
+                    {
+                        "date": answer.day,
+                        "kind": p.kind,
+                        "part": p.part,
+                        "url": p.url,
+                        "first_seen_at": fetched.fetched_at,
+                        "found_late": late,
+                    }
+                    for p in listed.values()
+                ]
+            )
+            connection.execute(
+                statement.on_conflict_do_update(
+                    index_elements=["date", "kind", "part"],
+                    set_={"url": statement.excluded.url, "replaced_at": statement.excluded.first_seen_at},
+                    where=day_paper.c.url != statement.excluded.url,
+                )
+            )
+        _record_source(connection, answer.source, fetched.url, fetched.fetched_at)
+    return seen
+
+
+# The kinds of paper each answer lists: a day's calendar of papers, or its list of uncorrected debates.
+CALENDAR_PAPERS = frozenset(PaperKind) - {PaperKind.UNCORRECTED_DEBATE}
+UNCORRECTED_DEBATES = frozenset({PaperKind.UNCORRECTED_DEBATE})
+
+
+@dataclass(frozen=True)
+class _Papers:
+    """One answer a papers step read: the day it is for, its record_source row, and the
+    kinds of paper it lists."""
+
+    day: date
+    source: str
+    kinds: frozenset[PaperKind]
+    fetched: Fetched[list[DayPaper]]
+
+
+def _report_paper_changes(
+    day: date, listed: Mapping[tuple[date, PaperKind, str], DayPaper], known: Iterable[Any]
+) -> None:
+    """Logs each paper already loaded for a day that an answer lists with another file, or
+    no longer lists."""
+    for row in known:
+        paper = listed.get((row.date, row.kind, row.part))
+        what = f"{row.kind} {row.part}".strip()
+        if paper is None:
+            log.warning(
+                "The papers of %s no longer list the %s first seen at %s; it is kept",
+                day, what, row.first_seen_at.astimezone(IST),
+            )  # fmt: skip
+        elif paper.url != row.url:
+            log.info("The %s of %s was replaced: %s is now %s", what, day, row.url, paper.url)
+
+
+def load_live_video(engine: Engine, client: SourceClient) -> int:
+    """Store the address of the Lok Sabha's live video (Sansad TV 1) as sansad.in's own
+    settings give it, never one written here, and return 1. An address that is not a
+    YouTube embed fails loudly, and the one already loaded is kept."""
+    fetched = client.live_video()
+    with engine.begin() as connection:
+        before = connection.execute(select(live_video.c.url).where(live_video.c.house == House.LOK_SABHA)).scalar()
+        if before is not None and before != fetched.value:
+            log.info("The Lok Sabha's live video moved from %s to %s", before, fetched.value)
+        row = {"house": House.LOK_SABHA, "url": fetched.value}
+        connection.execute(upsert(live_video).values(row).on_conflict_do_update(index_elements=["house"], set_=row))
+        _record_source(connection, LIVE_VIDEO, fetched.url, fetched.fetched_at)
+    return 1
+
+
 def load_bills(engine: Engine, client: SourceClient) -> int:
     """Replace the Bills with those sansad.in's Bills list gives now, and return how many
     were loaded: every Bill introduced in the 18th Lok Sabha, and every Bill introduced in
@@ -1082,21 +1275,35 @@ STEPS: dict[str, tuple[Callable[[Engine, SourceClient], int], str]] = {
     "offices": (load_offices, "Offices held during the 18th Lok Sabha"),
     "attendance": (load_attendance, "Attendance entries for the 18th Lok Sabha's Sittings"),
     "bills": (load_bills, "Bills introduced in or taken up by the 18th Lok Sabha"),
+    "papers": (load_papers, "day papers and uncorrected debates seen for the first time"),
+    "past-papers": (load_past_papers, "day papers and uncorrected debates of past Sittings, found late"),
+    "video": (load_live_video, "live video address (Sansad TV 1)"),
     "photos": (load_photos, "new official photos"),
 }
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m doge.loader", description=__doc__)
     parser.add_argument("steps", nargs="*", metavar="STEP", help=f"any of {', '.join(STEPS)} (default: all, in that order)")
     parser.add_argument("--replay", type=Path, action="append", metavar="FILE", help="a saved response to answer from")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--sitting-days-only",
+        action="store_true",
+        help="load nothing unless today (IST) is a Sitting day by the loaded calendar",
+    )
+    args = parser.parse_args(argv)
     if unknown := [step for step in args.steps if step not in STEPS]:
         parser.error(f"no such step: {', '.join(unknown)}")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
     engine = make_engine(os.environ["DATABASE_URL"])
     clock = clock_from_env(os.environ.get("DOGE_FIXED_NOW"))
+    if args.sitting_days_only:
+        day = today_in_india(clock)
+        with engine.connect() as connection:
+            if day not in read_calendar(connection).sitting_days:
+                print(f"{day} is not a Sitting day by the loaded calendar, so nothing was loaded.")
+                return
     transport: Transport = (
         ReplayTransport([saved for path in args.replay for saved in SavedResponse.from_file(path)])
         if args.replay
