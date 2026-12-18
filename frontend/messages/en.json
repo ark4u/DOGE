@@ -69,17 +69,23 @@
     "mpFor": "MP for {constituency}, {state}",
     "formerMpFor": "Former MP for {constituency}, {state}",
     "vacant": "Vacant: no sitting MP",
+    "vacantSince": "Vacant since {date}: no sitting MP",
     "withParty": "{who} · {party}",
     "page": "{constituency}, {state}",
     "held": "Held by {name}",
     "members": "Members of the 18th Lok Sabha",
-    "datesNote": "Each MP’s dates are their first and last Sitting in the Lok Sabha’s attendance lists. A Vacancy is a run of Sittings at which no MP sat for the Constituency.",
+    "datesNote": "Each MP’s dates are their first and last Sitting in the Lok Sabha’s attendance lists. A Vacancy runs from the day the seat fell vacant, as the former MP’s position history gives it, or else from the first Sitting with no MP, until the next MP’s first Sitting.",
     "memberDates": "{party} · {range}",
     "noDates": "{party} · not yet in the attendance lists",
     "former": "former MP",
     "vacancy": "Vacant",
-    "vacancyUntil": "No MP at {sittings}, {range}, until the next MP first sat on {until}",
-    "vacancyOpen": "No MP at {sittings}, {range}; still vacant"
+    "vacancyUntil": "From {since} until the next MP first sat on {until}: {missed}.",
+    "vacancyOpen": "Since {since}: {missed}.",
+    "sinceVacated": "{date} (when the seat fell vacant)",
+    "sinceSitting": "the Sitting of {date}",
+    "missedSittings": "no MP at {sittings}",
+    "noSittingMissed": "no Sitting fell in it",
+    "vacatedFetchedAt": "Day the seat fell vacant from the former MP’s position history, as fetched on {time}"
   },
   "state": {
     "allStates": "← All states"

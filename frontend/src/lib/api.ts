@@ -128,7 +128,10 @@ export type ConstituencyMember = {
 };
 // A run of Sittings at which no Member sat for the Constituency; `until` is the next
 // Member's first Sitting, null while it lasts.
-export type Vacancy = { first_sitting: string; last_sitting: string; sittings: number; until: string | null };
+// From the day the seat fell vacant (as the former MP's position history publishes it,
+// credited in `since_source`), or else from the first Sitting with no MP, until the next
+// MP's first Sitting (null while it lasts); `sittings` with no MP within it.
+export type Vacancy = { since: string; since_source: Source | null; until: string | null; sittings: number };
 export type ConstituencyPage = Constituency & {
   member: MemberBrief | null;
   members: ConstituencyMember[];

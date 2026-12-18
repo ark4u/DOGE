@@ -118,45 +118,71 @@ def test_a_former_member_has_a_page_with_their_own_time_in_the_house(site: Site)
     assert page["attendance"]["sittings"] == 22
 
 
+def history(mpsno: int) -> dict[str, str]:
+    """A Lok Sabha Member's position history, as fetched at FETCHED: where a published day
+    the seat fell vacant comes from."""
+    return {
+        "credit": "Lok Sabha Secretariat",
+        "url": f"https://sansad.in/ls/members/biography/{mpsno}?from=members",
+        "fetched_at": "2026-12-18T10:17:00+05:30",
+    }
+
+
 def test_wayanad_was_vacant_from_the_first_sitting_until_its_by_election_winner_first_sat(site: Site) -> None:
     page = site.get("/constituencies/wayanad-keralam", FETCHED)
 
-    # Rahul Gandhi, elected for both Wayanad and Rae Bareli in June 2024, kept Rae Bareli.
+    # Rahul Gandhi, elected for both Wayanad and Rae Bareli in June 2024, kept Rae Bareli:
+    # no Member of Wayanad is in the lists before her, so no day it fell vacant is
+    # published, and the Vacancy starts at the first Sitting.
     assert (page["name"], page["state"], page["slug"]) == ("Wayanad", "Keralam", "wayanad-keralam")
     assert page["member"]["name"] == "Priyanka Gandhi Vadra"
     assert [(m["name"], m["sitting"], m["time_in_house"]) for m in page["members"]] == [
         ("Priyanka Gandhi Vadra", True, {"first_sitting": "2024-11-25", "last_sitting": "2026-12-03"})
     ]
-    assert page["vacancies"] == [
-        {"first_sitting": "2024-06-24", "last_sitting": "2024-08-09", "sittings": 22, "until": "2024-11-25"}
-    ]
+    assert page["vacancies"] == [{"since": "2024-06-24", "since_source": None, "until": "2024-11-25", "sittings": 22}]
     assert page["data_up_to"] == "2026-12-03"
     assert page["attendance_source"] == ATTENDANCE_SOURCE
 
 
-def test_a_seat_whose_member_died_lists_them_and_its_vacancy_since(site: Site) -> None:
+def test_a_seat_whose_member_died_is_vacant_since_the_day_their_history_gives(site: Site) -> None:
     page = site.get("/constituencies/basirhat-west-bengal", FETCHED)
 
     assert page["member"] is None
+    # His time in the House stays as the lists give it: to his last Sitting.
     assert [(m["name"], m["sitting"], m["time_in_house"]) for m in page["members"]] == [
         ("Nurul Islam", False, {"first_sitting": "2024-06-24", "last_sitting": "2024-08-09"})
     ]
-    # Still vacant: no next Member.
+    # "Passed away", dated 25-Sep-2024 in his position history. Still vacant: no next Member.
     assert page["vacancies"] == [
-        {"first_sitting": "2024-11-25", "last_sitting": "2026-12-03", "sittings": 157 - 22, "until": None}
+        {"since": "2024-09-25", "since_source": history(4490), "until": None, "sittings": 157 - 22}
     ]
 
 
-def test_a_by_election_with_no_sitting_between_leaves_no_vacancy(site: Site) -> None:
+def test_a_by_election_with_no_sitting_between_still_has_its_vacancy(site: Site) -> None:
     page = site.get("/constituencies/nanded-maharashtra", FETCHED)
 
     # Vasantrao Chavan died on 26 Aug 2024, between Sessions; his son, elected on 23 Nov,
-    # sat from the next Sitting. No Sitting passed without a Member.
+    # sat from the next Sitting. The seat was vacant, though no Sitting passed in it.
     assert [(m["name"], m["sitting"], m["time_in_house"]) for m in page["members"]] == [
         ("Chavan Vasantrao Balwantrao", False, {"first_sitting": "2024-06-24", "last_sitting": "2024-08-09"}),
         ("Chavan Ravindra Vasantrao", True, {"first_sitting": "2024-11-25", "last_sitting": "2026-12-03"}),
     ]
-    assert page["vacancies"] == []
+    assert page["vacancies"] == [{"since": "2024-08-26", "since_source": history(5739), "until": "2024-11-25", "sittings": 0}]
+
+
+def test_a_published_day_the_lists_disagree_with_starts_the_vacancy_and_leaves_the_time(site: Site) -> None:
+    page = site.get("/constituencies/nagaon-assam", FETCHED)
+
+    # Pradyut Bordoloi resigned w.e.f. 20 Mar 2026 by his history, but the list of 23 Mar
+    # names him. The disagreement is reported when loading (test_attendance_loads.py).
+    assert [(m["name"], m["sitting"], m["time_in_house"]) for m in page["members"]] == [
+        ("Pradyut Bordoloi", False, {"first_sitting": "2024-06-24", "last_sitting": "2026-03-23"}),
+        ("Devasish Sharma", True, {"first_sitting": "2026-11-30", "last_sitting": "2026-12-03"}),
+    ]
+    # The Vacancy starts on the published day; the Sitting he is listed at is not counted.
+    assert page["vacancies"] == [
+        {"since": "2026-03-20", "since_source": history(5108), "until": "2026-11-30", "sittings": 28}
+    ]
 
 
 def test_a_sitting_lists_its_attendance(site: Site) -> None:

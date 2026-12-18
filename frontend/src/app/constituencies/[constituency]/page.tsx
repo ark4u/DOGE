@@ -1,6 +1,7 @@
 // A Constituency: who held it over the 18th Lok Sabha and when, with its Vacancies. Each
-// MP's dates are their first and last Sitting in the attendance lists; a Vacancy is a run
-// of Sittings at which none of its MPs sat.
+// MP's dates are their first and last Sitting in the attendance lists; a Vacancy runs from
+// the day the seat fell vacant, as the former MP's position history gives it, or else from
+// the first Sitting with no MP, until the next MP's first Sitting.
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -28,10 +29,24 @@ export default async function ConstituencyPage(props: PageProps<"/constituencies
   if (!found) notFound();
 
   const sittings = (count: number) => plural(m.attendance.sittings, count);
+  const describe = (vacancy: Vacancy) => {
+    const date = formatShortDate(vacancy.since);
+    const since = vacancy.since_source
+      ? format(m.constituency.sinceVacated, { date })
+      : format(m.constituency.sinceSitting, { date });
+    const missed = vacancy.sittings
+      ? format(m.constituency.missedSittings, { sittings: sittings(vacancy.sittings) })
+      : m.constituency.noSittingMissed;
+    return vacancy.until
+      ? format(m.constituency.vacancyUntil, { since, until: formatShortDate(vacancy.until), missed })
+      : format(m.constituency.vacancyOpen, { since, missed });
+  };
+  // The Vacancy that lasts now, if any: the page says since when.
+  const open = found.member ? undefined : found.vacancies.find((vacancy) => vacancy.until === null);
   // MPs and Vacancies in date order; an MP not yet in any attendance list comes last.
   const rows: Row[] = [
     ...found.members.map((member) => ({ first: member.time_in_house?.first_sitting ?? null, member })),
-    ...found.vacancies.map((vacancy) => ({ first: vacancy.first_sitting, vacancy })),
+    ...found.vacancies.map((vacancy) => ({ first: vacancy.since, vacancy })),
   ].sort((a, b) => (a.first ?? NOT_YET_SAT).localeCompare(b.first ?? NOT_YET_SAT));
 
   return (
@@ -47,7 +62,9 @@ export default async function ConstituencyPage(props: PageProps<"/constituencies
             values={{ name: <Link href={`/members/${found.member.slug}`}>{found.member.name}</Link> }}
           />
         ) : (
-          <span className="vacant">{m.constituency.vacant}</span>
+          <span className="vacant">
+            {open ? format(m.constituency.vacantSince, { date: formatShortDate(open.since) }) : m.constituency.vacant}
+          </span>
         )}
       </p>
 
@@ -73,18 +90,10 @@ export default async function ConstituencyPage(props: PageProps<"/constituencies
             row.vacancy && (
               <li key={`vacancy-${i}`}>
                 <span className="lead vacant">{m.constituency.vacancy}</span>
-                <small>
-                  {row.vacancy.until
-                    ? format(m.constituency.vacancyUntil, {
-                        sittings: sittings(row.vacancy.sittings),
-                        range: formatRange(row.vacancy.first_sitting, row.vacancy.last_sitting),
-                        until: formatShortDate(row.vacancy.until),
-                      })
-                    : format(m.constituency.vacancyOpen, {
-                        sittings: sittings(row.vacancy.sittings),
-                        range: formatRange(row.vacancy.first_sitting, row.vacancy.last_sitting),
-                      })}
-                </small>
+                <small>{describe(row.vacancy)}</small>
+                {row.vacancy.since_source && (
+                  <SourceNote source={row.vacancy.since_source} fetchedAt={m.constituency.vacatedFetchedAt} />
+                )}
               </li>
             )
           ),

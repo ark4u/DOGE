@@ -13,7 +13,7 @@ from sqlalchemy import Engine
 
 from doge.loader import load_attendance
 from doge.sansad import SavedResponse, ShapeChanged
-from tests.conftest import FETCHED, at, recorded, saved_attendance
+from tests.conftest import FETCHED, at, recorded, saved_attendance, saved_offices
 
 DHARMAPURI = "/members/5814-dharmapuri-tamil-nadu"  # Mani A
 MANI_A = 5814
@@ -118,6 +118,27 @@ def test_a_member_missing_from_a_list_within_their_time_is_reported(
         "LS 5814 is missing from the attendance lists of 1 Sittings within their time in the House, "
         "2024-06-24 to 2026-12-03: first on 2025-02-03"
     ) in caplog.messages
+
+
+def test_a_seat_whose_leaving_day_is_not_published_is_vacant_from_the_first_sitting_without_a_member(
+    engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Nurul Islam's history dates his death only to the month.
+    history = next(r for r in saved_offices() if r.url.endswith("/positionHeld?mpCode=4490"))
+    died: dict[str, Any] = next(p for p in history.body if p["positionHeld"].startswith("Passed away"))
+    died["period"] = "September 2024"
+
+    with caplog.at_level(logging.WARNING, logger="doge.loader"):
+        site = recorded(engine, history)
+
+    assert (
+        "LS 4490's position history gives ['September 2024'] for their leaving the House, not one day: "
+        "a Vacancy after them starts at the first Sitting without a Member"
+    ) in caplog.messages
+    # No day is guessed: the Vacancy starts at the first Sitting after his last.
+    assert site.get("/constituencies/basirhat-west-bengal", FETCHED)["vacancies"] == [
+        {"since": "2024-11-25", "since_source": None, "until": None, "sittings": 157 - 22}
+    ]
 
 
 def test_a_list_not_yet_published_is_reported_and_attendance_is_data_up_to_the_one_before(

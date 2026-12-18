@@ -160,7 +160,13 @@ member = Table(
     Column("slug", Text, nullable=False, unique=True),
     Column("sitting", Boolean, nullable=False),
     Column("listed_at", DateTime(timezone=True), nullable=False),
+    # The day the Member's seat fell vacant, as their position history publishes it (a
+    # death, resignation or disqualification), and when that history was fetched; null
+    # while no single day is published. A Vacancy starts on it (#6).
+    Column("vacated_on", Date),
+    Column("vacated_fetched_at", DateTime(timezone=True)),
     UniqueConstraint("lok_sabha", "mpsno", "constituency_id"),
+    CheckConstraint("(vacated_on IS NULL) = (vacated_fetched_at IS NULL)", name="member_vacated"),
 )
 
 # A Member's Party on the date of a load: Party history is built from these (ADR 0003).

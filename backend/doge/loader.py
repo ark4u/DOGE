@@ -587,7 +587,9 @@ def load_attendance(engine: Engine, client: SourceClient) -> int:
     disagree, the disagreement is reported and the lists are loaded as they are: dates
     are never guessed or corrected. A Member's position history is read when their time
     is not the whole term or the Member list does not call them sitting: those are the
-    by-elections, deaths and resignations it should date.
+    by-elections, deaths and resignations it should date. For a Member who no longer
+    sits, the day it gives for their leaving is stored as the day their seat fell vacant,
+    where it gives one day; a Vacancy starts on it.
 
     Every list is read and checked before anything is written, so one that cannot be
     trusted fails loudly and leaves the Attendance already loaded untouched.
@@ -622,7 +624,7 @@ def load_attendance(engine: Engine, client: SourceClient) -> int:
     for entry, day in unplaced.values():
         _report_unplaced(entry, day, len(memberships.get(entry.mpsno, [])))
     published = [day for day, fetched in lists.items() if fetched.value]
-    _check_times(client, codes, published, sitting_now)
+    vacated = _check_times(client, codes, published, sitting_now)
     _check_offices(codes, offices)
 
     rows = [
@@ -640,6 +642,15 @@ def load_attendance(engine: Engine, client: SourceClient) -> int:
             connection.execute(insert(attendance), rows)
         for day, fetched in lists.items():
             _record_source(connection, attendance_source(day), fetched.url, fetched.fetched_at)
+        connection.execute(
+            update(member).where(member.c.lok_sabha == LOK_SABHA).values(vacated_on=None, vacated_fetched_at=None)
+        )
+        for mpsno, day in vacated.items():
+            connection.execute(
+                update(member)
+                .where(member.c.id == memberships[mpsno][0])
+                .values(vacated_on=day.value, vacated_fetched_at=day.fetched_at)
+            )
     return len(rows)
 
 
@@ -675,12 +686,15 @@ def _check_times(
     codes: Mapping[int, Mapping[date, AttendanceCode]],
     published: list[date],
     sitting_now: Mapping[int, bool],
-) -> None:
+) -> dict[int, Fetched[date]]:
     """Checks each Member's time in the House, from their first to their last Sitting in
     the attendance lists, against the Member list and, where it is not the whole term,
-    their position history. Reports every disagreement."""
+    their position history. Reports every disagreement. Returns, for each Member who no
+    longer sits and whose history gives one day for their leaving, that day: the day
+    their seat fell vacant."""
+    vacated: dict[int, Fetched[date]] = {}
     if not published:
-        return
+        return vacated
     first_sitting, latest = published[0], published[-1]
     for mpsno, sitting_member in sorted(sitting_now.items()):
         days = sorted(codes.get(mpsno, {}))
@@ -702,10 +716,13 @@ def _check_times(
             )  # fmt: skip
         if first == first_sitting and last == latest and sitting_member:
             continue
-        history = client.positions_held(House.LOK_SABHA, mpsno).value
-        _check_joined(who, history, first, published)
+        history = client.positions_held(House.LOK_SABHA, mpsno)
+        _check_joined(who, history.value, first, published)
         if last < latest or not sitting_member:
-            _check_left(who, history, last, published)
+            left_on = _check_left(who, history.value, last, published)
+            if left_on and not sitting_member:
+                vacated[mpsno] = Fetched(history.url, history.fetched_at, left_on)
+    return vacated
 
 
 def _check_joined(who: str, history: Sequence[Position], first: date, published: list[date]) -> None:
@@ -725,7 +742,9 @@ def _check_joined(who: str, history: Sequence[Position], first: date, published:
     )  # fmt: skip
 
 
-def _check_left(who: str, history: Sequence[Position], last: date, published: list[date]) -> None:
+def _check_left(who: str, history: Sequence[Position], last: date, published: list[date]) -> date | None:
+    """Checks a Member's last Sitting against the lines of their position history that say
+    they left the House, and returns the day those lines give, if they give one day."""
     left = [
         (p, start)
         for p in history
@@ -736,16 +755,23 @@ def _check_left(who: str, history: Sequence[Position], last: date, published: li
     ]
     if not left:
         log.warning("%s last sat on %s, and their position history gives no date they left the House", who, last)
-        return
-    for _, (earliest, latest) in left:
-        # They sat until the day they left at the latest, and at every Sitting before it.
-        if last <= latest and not any(last < day < earliest for day in published):
-            return
-    said, _ = left[0]
-    log.warning(
-        "%s last sat on %s by the attendance lists, but their position history says %r, %r",
-        who, last, said.position.strip(), said.period.strip(),
-    )  # fmt: skip
+        return None
+    days = {earliest for _, (earliest, latest) in left if earliest == latest}
+    # They sat until the day they left at the latest, and at every Sitting before it.
+    if not any(last <= latest and not any(last < day < earliest for day in published) for _, (earliest, latest) in left):
+        said, _ = left[0]
+        log.warning(
+            "%s last sat on %s by the attendance lists, but their position history says %r, %r",
+            who, last, said.position.strip(), said.period.strip(),
+        )  # fmt: skip
+    if len(days) != 1:
+        log.warning(
+            "%s's position history gives %s for their leaving the House, not one day: a Vacancy after them "
+            "starts at the first Sitting without a Member",
+            who, sorted(days) or [p.period.strip() for p, _ in left],
+        )  # fmt: skip
+        return None
+    return days.pop()
 
 
 def _check_offices(codes: Mapping[int, Mapping[date, AttendanceCode]], offices: Mapping[int, list[HeldOffice]]) -> None:

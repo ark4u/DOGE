@@ -19,7 +19,7 @@ The geographic area that elects one Member to the Lok Sabha.
 _Avoid_: seat (as a concept of its own)
 
 **Vacancy**:
-A run of Sittings at which a Constituency has no Member in the House: from the seat falling vacant until the next Member's first Sitting.
+A period when a Constituency has no Member: from the seat falling vacant until the next Member's first Sitting.
 
 ### People
 

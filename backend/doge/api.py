@@ -345,14 +345,18 @@ class ConstituencyMember(BaseModel):
 
 
 class Vacancy(BaseModel):
-    """A run of Sittings at which the Constituency had no Member in the attendance lists."""
+    """A period when the Constituency had no Member: from the seat falling vacant until the
+    next Member's first Sitting."""
 
-    first_sitting: dt.date
-    last_sitting: dt.date
-    sittings: int
-    # The first Sitting of the Member who came next: the Vacancy lasted until then.
-    # None while it lasts.
+    # The day the seat fell vacant, as the outgoing Member's position history publishes it
+    # (`since_source`); where no day is published, or no Member held the seat before, the
+    # first Sitting at which no Member sat for it.
+    since: dt.date
+    since_source: Source | None
+    # The first Sitting of the Member who came next; None while it lasts.
     until: dt.date | None
+    # The Sittings with a loaded attendance list within it at which no Member sat.
+    sittings: int
 
 
 class ConstituencyPage(Constituency):
@@ -632,7 +636,17 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 raise HTTPException(404, "No such Constituency")
             latest = _latest_party()
             rows = connection.execute(
-                select(member.c.id, member.c.slug, member.c.sitting, person.c.name, latest.c.party, latest.c.short_name)
+                select(
+                    member.c.id,
+                    member.c.mpsno,
+                    member.c.slug,
+                    member.c.sitting,
+                    member.c.vacated_on,
+                    member.c.vacated_fetched_at,
+                    person.c.name,
+                    latest.c.party,
+                    latest.c.short_name,
+                )
                 .join(person, person.c.mpsno == member.c.mpsno)
                 .outerjoin(latest, latest.c.member_id == member.c.id)
                 .where(member.c.constituency_id == found.id, member.c.lok_sabha == LOK_SABHA)
@@ -664,7 +678,27 @@ def create_app(engine: Engine, clock: Clock) -> FastAPI:
                 else None
             ),
             members=members,
-            vacancies=_vacancies([m.time_in_house for m in members if m.time_in_house], published),
+            vacancies=_vacancies(
+                [
+                    _Tenure(
+                        time=figures[row.id].time,
+                        sitting=row.sitting,
+                        vacated_on=row.vacated_on,
+                        vacated_source=(
+                            Source(
+                                credit=CREDIT,
+                                url=profile_url(House.LOK_SABHA, row.mpsno),
+                                fetched_at=row.vacated_fetched_at.astimezone(IST),
+                            )
+                            if row.vacated_fetched_at
+                            else None
+                        ),
+                    )
+                    for row in rows
+                    if row.id in figures
+                ],
+                published,
+            ),
             sources=sources,
             attendance_source=attendance_source,
             data_up_to=data_up_to,
@@ -1134,23 +1168,49 @@ def _sitting_attendance(connection: Connection, day: dt.date) -> SittingAttendan
     )
 
 
-def _vacancies(times: Sequence[TimeInHouse], published: Sequence[dt.date]) -> list[Vacancy]:
-    """A Constituency's Vacancies, from its Members' times in the House: each run of
-    Sittings with a loaded attendance list at which none of them sat."""
+@dataclass(frozen=True)
+class _Tenure:
+    """A Member's time in the House for a Constituency, and the day their seat fell vacant
+    if their position history publishes one."""
+
+    time: TimeInHouse
+    sitting: bool
+    vacated_on: dt.date | None
+    vacated_source: Source | None
+
+
+def _vacancies(tenures: Sequence[_Tenure], published: Sequence[dt.date]) -> list[Vacancy]:
+    """A Constituency's Vacancies: before its first Member in the attendance lists, between
+    one Member and the next, and after a Member who no longer sits. Each starts on the day
+    the seat fell vacant, as the outgoing Member's position history publishes it, or else
+    at the first Sitting at which no Member sat, and lasts until the next Member's first
+    Sitting. A published day that disagrees with the lists (a Member listed after it) is
+    kept: it is reported when loading, and the Sittings the Member is listed at are not
+    counted as vacant."""
+    tenures = sorted(tenures, key=lambda t: t.time.first_sitting)
+
+    def unheld(since: dt.date, until: dt.date | None) -> list[dt.date]:
+        return [
+            day
+            for day in published
+            if since <= day
+            and (until is None or day < until)
+            and not any(t.time.first_sitting <= day <= t.time.last_sitting for t in tenures)
+        ]
+
     vacancies: list[Vacancy] = []
-    run: list[dt.date] = []
-    for day in [*published, None]:
-        if day is not None and not any(t.first_sitting <= day <= t.last_sitting for t in times):
-            run.append(day)
-            continue
-        if run:
-            vacancies.append(
-                Vacancy(
-                    first_sitting=run[0],
-                    last_sitting=run[-1],
-                    sittings=len(run),
-                    until=min((t.first_sitting for t in times if t.first_sitting > run[-1]), default=None),
-                )
-            )
-            run = []
+    for outgoing, following in pairwise([None, *tenures, None]):
+        if outgoing and outgoing.sitting and following is None:
+            continue  # held now
+        until = following.time.first_sitting if following else None
+        if outgoing and outgoing.vacated_on:
+            since, source = outgoing.vacated_on, outgoing.vacated_source
+            if until is not None and since >= until:
+                continue
+        else:
+            missed = unheld(outgoing.time.last_sitting + dt.timedelta(days=1) if outgoing else dt.date.min, until)
+            if not missed:
+                continue
+            since, source = missed[0], None
+        vacancies.append(Vacancy(since=since, since_source=source, until=until, sittings=len(unheld(since, until))))
     return vacancies

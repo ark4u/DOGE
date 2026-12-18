@@ -29,9 +29,19 @@ test("A by-election MP's Attendance, the Vacancy before her, and a Sitting's reg
     page.getByRole("listitem").filter({ hasText: "Priyanka Gandhi Vadra" }),
   ];
   await expect(vacancy).toContainText(
-    "No MP at 22 Sittings, 24 Jun – 9 Aug 2024, until the next MP first sat on 25 Nov 2024",
+    "From the Sitting of 24 Jun 2024 until the next MP first sat on 25 Nov 2024: no MP at 22 Sittings.",
   );
   await expect(member).toContainText("25 Nov 2024 – 3 Dec 2026");
+
+  // Basirhat is vacant since the day its MP died, as his position history gives it.
+  await page.goto("/constituencies/basirhat-west-bengal");
+  await expect(page.getByText("Vacant since 25 Sept 2024: no sitting MP")).toBeVisible();
+  const basirhat = page.getByRole("listitem").filter({ hasText: "Vacant" });
+  await expect(basirhat).toContainText("Since 25 Sept 2024 (when the seat fell vacant): no MP at 135 Sittings.");
+  await expect(basirhat.getByRole("link", { name: /Source: Lok Sabha Secretariat/ })).toHaveAttribute(
+    "href",
+    "https://sansad.in/ls/members/biography/4490?from=members",
+  );
 
   // A Minister is not required to sign: not applicable, never zero.
   await page.goto("/members/4268-lucknow-uttar-pradesh");
