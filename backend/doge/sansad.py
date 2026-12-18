@@ -25,11 +25,14 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
 from functools import partial
+from io import BytesIO
+from itertools import count
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx2
+from pypdf import PdfReader
 
 from doge import LOK_SABHA
 from doge.clock import Clock
@@ -286,6 +289,65 @@ class OfficePage(StrEnum):
         return f"{SANSAD}/ls/about/{self.value}"
 
 
+class BillKind(StrEnum):
+    GOVERNMENT = "government"
+    PRIVATE_MEMBER = "private_member"
+
+
+class BillStatus(StrEnum):
+    """A Bill's status, in the words sansad.in's Bills list uses."""
+
+    PENDING = "pending"
+    PASSED = "passed"
+    ASSENTED = "assented"
+    WITHDRAWN = "withdrawn"
+    NEGATIVED = "negatived"
+    REMOVED = "removed"
+    LAPSED = "lapsed"
+    REPEALED = "repealed"
+    PART_DISCUSSED = "part_discussed"
+
+
+class BillDocument(StrEnum):
+    """The official texts and papers a Bill's entry links to, all PDFs on sansad.in."""
+
+    AS_INTRODUCED = "as_introduced"
+    AS_PASSED_BY_LOK_SABHA = "as_passed_by_lok_sabha"
+    AS_PASSED_BY_RAJYA_SABHA = "as_passed_by_rajya_sabha"
+    AS_PASSED_BY_BOTH_HOUSES = "as_passed_by_both_houses"
+    ERRATA = "errata"
+    COMMITTEE_REPORT = "committee_report"
+    GAZETTE = "gazette"
+    SYNOPSIS = "synopsis"
+
+
+@dataclass(frozen=True)
+class BillRecord:
+    """One entry of sansad.in's Bills list. The list can give one Bill more than once,
+    with different statuses (docs/research/parliament-data-sources.md); doge.bills
+    makes them one. `number` is as the House writes it: "158" in the Lok Sabha,
+    "LIV" in the Rajya Sabha."""
+
+    house: House
+    number: str
+    year: int
+    title: str
+    kind: BillKind
+    category: str | None
+    ministry: str | None
+    # The Member who introduced a Private Member's Bill, as the list names them, with
+    # their title last: "Shashi Tharoor Dr.". The list names nobody for a Government Bill.
+    introduced_by: str | None
+    introduced: date
+    passed_lok_sabha: date | None
+    passed_rajya_sabha: date | None
+    assented: date | None
+    act_number: str | None
+    act_year: int | None
+    status: BillStatus
+    documents: tuple[tuple[BillDocument, str], ...]
+
+
 def profile_url(house: House, number: int) -> str:
     """A member's official sansad.in profile, with their position history and their
     contact details (ADR 0004)."""
@@ -344,6 +406,28 @@ POSITION_FIELDS = frozenset({"period", "positionHeld", "position", "createdAt", 
 OFFICE_PAGE_FIELDS = frozenset(
     {"props", "pageProps", "page", "buildId", "present", "former", "mpsno", "name", "officerType", "period", "remarks"}
 )
+
+# The Bills list serves both Houses. sansad.in's own Bills pages send every one of these
+# filters, most of them empty, so the client does too.
+BILLS = "/api_rs/legislation/getBills"
+BILL_FILTERS = (
+    "loksabha",
+    "sessionNo",
+    "billName",
+    "house",
+    "ministryName",
+    "billType",
+    "billCategory",
+    "billStatus",
+    "introductionDateFrom",
+    "introductionDateTo",
+    "passedInLsDateFrom",
+    "passedInLsDateTo",
+    "passedInRsDateFrom",
+    "passedInRsDateTo",
+)
+# Bills asked for at a time. The 18th Lok Sabha had 294 entries on 18 Dec 2026.
+BILLS_PAGE_SIZE = 500
 
 
 class SourceClient:
@@ -425,6 +509,55 @@ class SourceClient:
             raise ShapeChanged(page.url, "the page carries no page data")
         return Fetched(page.url, fetched.fetched_at, _parse_office_holders(page.url, data))
 
+    def lok_sabha_bills(self) -> Fetched[list[BillRecord]]:
+        """Every Bill introduced in the 18th Lok Sabha, Government and Private Member's.
+        The list leaves out the Bills introduced in the Rajya Sabha."""
+        return self._bills({"loksabha": LOK_SABHA})
+
+    def rajya_sabha_bills(self, passed_by: House, since: date) -> Fetched[list[BillRecord]]:
+        """The Bills introduced in the Rajya Sabha that `passed_by` passed on or after `since`."""
+        field = "passedInLsDateFrom" if passed_by is House.LOK_SABHA else "passedInRsDateFrom"
+        return self._bills({"house": "Rajya Sabha", field: since.strftime("%d/%m/%Y")})
+
+    def bill_text(self, url: str) -> Fetched[str | None]:
+        """The back cover of a Bill's text, a PDF the Bills list links to: the last page,
+        which names the Minister or Member in charge of the Bill, as in "(Shri Amit Shah,
+        Minister of Home Affairs and Cooperation)". The Bills list names no Minister (ADR 0007).
+
+        Only the back cover's text is archived, never the PDF (ADR 0004). None when
+        the back cover has no text to read, as a scanned text has not."""
+        if not url.startswith(SANSAD + "/"):
+            raise ShapeChanged(url, "a Bill's text is not on sansad.in")
+        fetched = self._fetch(url, _cut_down_bill_text)
+        match _json_or_none(fetched.value):
+            case {"back_cover": str() | None as back_cover}:
+                return Fetched(url, fetched.fetched_at, back_cover)
+            case _:
+                raise ShapeChanged(url, "the Bill's text is not a PDF")
+
+    def _bills(self, filters: Mapping[str, str | int]) -> Fetched[list[BillRecord]]:
+        """Every entry the Bills list gives for these filters, a page at a time."""
+        records: list[BillRecord] = []
+        first: Fetched[Any] | None = None
+        for page in count(1):
+            params: dict[str, str | int] = {name: filters.get(name, "") for name in BILL_FILTERS} | {
+                "page": page,
+                "size": BILLS_PAGE_SIZE,
+                "locale": "en",
+                "sortOn": "billIntroducedDate",
+                "sortBy": "desc",
+            }
+            fetched = self._get_json(BILLS, params)
+            first = first or fetched
+            total, entries = _parse_bills_page(fetched.url, fetched.value)
+            records += [_parse_bill(fetched.url, entry) for entry in entries]
+            if len(records) >= total or not entries:
+                break
+        if len(records) != total:
+            raise ShapeChanged(fetched.url, f"the Bills list is cut short: {len(records)} of {total} entries")
+        assert first is not None
+        return Fetched(first.url, first.fetched_at, records)
+
     def photo(self, url: str) -> Fetched[Photo]:
         """An official Member photo, at the address the Member list gives for it."""
         if not url.startswith(SANSAD + "/"):
@@ -472,6 +605,26 @@ def _cut_down(body: bytes, keep: frozenset[str]) -> bytes:
     except ValueError:
         return b""
     return json.dumps(_withhold(data, keep), ensure_ascii=False).encode()
+
+
+def _json_or_none(body: bytes) -> Any:
+    try:
+        return json.loads(body)
+    except ValueError:
+        return None
+
+
+def _cut_down_bill_text(body: bytes) -> bytes:
+    """A Bill's text cut down to its back cover's text, as JSON: {"back_cover": text},
+    with null when the last page has no text. An answer already cut down, as a saved
+    one is, stays as it is; one that is not a PDF is archived with no body."""
+    if not body.startswith(b"%PDF-"):
+        return body if isinstance(_json_or_none(body), dict) else b""
+    try:
+        text = PdfReader(BytesIO(body)).pages[-1].extract_text()
+    except Exception:  # pypdf can fail on a damaged file in many ways; it has no text to read
+        text = ""
+    return json.dumps({"back_cover": " ".join(text.split()) or None}, ensure_ascii=False).encode()
 
 
 # The data a Next.js page is rendered from, as the page itself carries it.
@@ -540,7 +693,7 @@ def _parse_date(url: str, text: Any) -> date:
     try:
         return datetime.strptime(text, "%d/%m/%Y").date()
     except (TypeError, ValueError) as e:
-        raise ShapeChanged(url, f"a Sitting date is not dd/mm/yyyy: {text!r}") from e
+        raise ShapeChanged(url, f"a date is not dd/mm/yyyy: {text!r}") from e
 
 
 def _parse_period(url: str, text: Any) -> tuple[date, date]:
@@ -710,6 +863,111 @@ def _parse_office_holder(url: str, entry: Any) -> OfficeHolder:
     if not isinstance(remarks, str | None):
         raise ShapeChanged(url, f"holder {number}'s remarks are not text")
     return OfficeHolder(number, _tidy(name) if name else None, period or "", _tidy(remarks) if remarks else None)
+
+
+def _parse_bills_page(url: str, data: Any) -> tuple[int, list[Any]]:
+    match data:
+        case {"_metadata": {"totalElements": int(total)}, "records": list(entries)}:
+            return total, entries
+        case _:
+            raise ShapeChanged(url, f"expected _metadata.totalElements and a records list: {_brief(data)}")
+
+
+_HOUSES = {"Lok Sabha": House.LOK_SABHA, "Rajya Sabha": House.RAJYA_SABHA}
+_BILL_KINDS = {"Government": BillKind.GOVERNMENT, "Private Member": BillKind.PRIVATE_MEMBER}
+# "Part-discussed" and its like, by their letters alone.
+_BILL_STATUSES = {status.value.replace("_", ""): status for status in BillStatus}
+_BILL_DOCUMENTS = {
+    "billIntroducedFile": BillDocument.AS_INTRODUCED,
+    "billPassedInLSFile": BillDocument.AS_PASSED_BY_LOK_SABHA,
+    "billPassedInRSFile": BillDocument.AS_PASSED_BY_RAJYA_SABHA,
+    "billPassedInBothHousesFile": BillDocument.AS_PASSED_BY_BOTH_HOUSES,
+    "errataFile": BillDocument.ERRATA,
+    "reportFile": BillDocument.COMMITTEE_REPORT,
+    "billGazettedFile": BillDocument.GAZETTE,
+    "billSynopsisFile": BillDocument.SYNOPSIS,
+}
+
+
+def _parse_bill(url: str, entry: Any) -> BillRecord:
+    match entry:
+        case {
+            "billNumber": str(number),
+            "billName": str(title),
+            "billType": str(kind),
+            "billYear": int(year),
+            "billIntroducedInHouse": str(house),
+            "billIntroducedDate": str(introduced),
+            "status": str(status),
+        }:
+            pass
+        case _:
+            raise ShapeChanged(url, f"a Bill entry lacks a field the loader reads: {_brief(entry)}")
+    number, title = number.strip(), _tidy(title)
+    who = f"Bill {number} of {year}"
+    if not number or not title:
+        raise ShapeChanged(url, f"{who} has no number or no title")
+    if house not in _HOUSES or kind not in _BILL_KINDS:
+        raise ShapeChanged(url, f"{who} has an unknown House or type: {house!r}, {kind!r}")
+    if (known := _BILL_STATUSES.get(re.sub(r"[^a-z]", "", status.lower()))) is None:
+        raise ShapeChanged(url, f"{who} has an unknown status: {status!r}")
+    act_year = entry.get("actYear")
+    if act_year is not None and not isinstance(act_year, int):
+        raise ShapeChanged(url, f"{who}'s actYear is not a number")
+    return BillRecord(
+        house=_HOUSES[house],
+        number=number,
+        year=year,
+        title=title,
+        kind=_BILL_KINDS[kind],
+        category=_bill_text_or_none(url, entry, "billCategory"),
+        ministry=_bill_text_or_none(url, entry, "ministryName"),
+        introduced_by=_bill_text_or_none(url, entry, "billIntroducedBy"),
+        introduced=_bill_date(url, introduced),
+        passed_lok_sabha=_bill_date_or_none(url, entry, "billPassedInLSDate"),
+        passed_rajya_sabha=_bill_date_or_none(url, entry, "billPassedInRSDate"),
+        assented=_bill_date_or_none(url, entry, "billAssentedDate"),
+        act_number=_bill_text_or_none(url, entry, "actNo"),
+        act_year=act_year,
+        status=known,
+        documents=tuple(
+            (document, _file_url(url, entry, field)) for field, document in _BILL_DOCUMENTS.items() if entry.get(field)
+        ),
+    )
+
+
+def _bill_text_or_none(url: str, entry: dict[str, Any], field: str) -> str | None:
+    """A text field of a Bills list entry, tidied; None when empty."""
+    value = entry.get(field)
+    if value is not None and not isinstance(value, str):
+        raise ShapeChanged(url, f"a Bill's {field} is not text: {value!r}")
+    return _tidy(value) if value else None
+
+
+def _bill_date(url: str, text: str) -> date:
+    """The Bills list writes most dates "2026-11-30 00:00:00.0", but the assent date
+    "12/12/2026" (dd/mm/yyyy)."""
+    text = text.strip()
+    if "/" in text:
+        return _parse_date(url, text)
+    try:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S.%f").date()
+    except ValueError as e:
+        raise ShapeChanged(url, f"a Bill's date is neither 'yyyy-mm-dd 00:00:00.0' nor dd/mm/yyyy: {text!r}") from e
+
+
+def _bill_date_or_none(url: str, entry: dict[str, Any], field: str) -> date | None:
+    text = _bill_text_or_none(url, entry, field)
+    return _bill_date(url, text) if text else None
+
+
+def _file_url(url: str, entry: dict[str, Any], field: str) -> str:
+    """A document's address, which sansad.in writes with spaces, sometimes two in a row:
+    "…/Asintroduced/as intro11302026123910PM.pdf?source=legislation"."""
+    text = entry[field]
+    if not isinstance(text, str) or not text.strip().startswith(SANSAD + "/"):
+        raise ShapeChanged(url, f"a Bill's {field} is not an address on sansad.in: {text!r}")
+    return quote(text.strip(), safe=":/?=&%#~+,;@")
 
 
 def _without_title(name: str) -> str:

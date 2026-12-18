@@ -7,6 +7,7 @@
   },
   "nav": {
     "sessions": "Sessions",
+    "bills": "Bills",
     "ministries": "Ministries",
     "findYourMp": "Find your MP"
   },
@@ -41,11 +42,16 @@
     "sittingPeriod": "Sitting period {number}",
     "recess": "Recess: {range}",
     "scheduled": "scheduled",
-    "notHeld": "Scheduled, but the House did not sit: {days}"
+    "notHeld": "Scheduled, but the House did not sit: {days}",
+    "billsPassed": {
+      "one": "1 Bill passed by the Lok Sabha",
+      "other": "{count} Bills passed by the Lok Sabha"
+    }
   },
   "sitting": {
     "back": "← Session {session}",
-    "period": "Sitting period {number}, {range}"
+    "period": "Sitting period {number}, {range}",
+    "bills": "Bills that moved"
   },
   "find": {
     "title": "Find your MP",
@@ -103,6 +109,7 @@
     "profile": "sansad.in profile ↗",
     "notSitting": "Not in the latest official list of sitting Members.",
     "person": "All of their Memberships and Offices",
+    "privateMembersBills": "Private Member's Bills",
     "partyAsListed": "as the Member list gives it on {date}"
   },
   "source": {
@@ -111,7 +118,9 @@
     "membersFetchedAt": "Member list as fetched on {time}",
     "vacanciesFetchedAt": "Vacant Constituencies as fetched on {time}",
     "councilFetchedAt": "Council of Ministers as fetched on {time}",
-    "debatesFetchedAt": "Debates as fetched on {time}"
+    "debatesFetchedAt": "Debates as fetched on {time}",
+    "billsFetchedAt": "Bills as fetched on {time}",
+    "billTextFetchedAt": "Bill text read on {time}"
   },
   "footer": {
     "credit": "Data from the Lok Sabha Secretariat (sansad.in), credited and linked on every item. Non-commercial: no ads, trackers or cookies.",
@@ -156,7 +165,8 @@
     "rajyaSabha": "Minister in the Rajya Sabha",
     "noRecord": "Not a Member of the Lok Sabha, so there is no Record of them here.",
     "memberships": "In the Lok Sabha",
-    "lokSabha": "{lokSabha} Lok Sabha"
+    "lokSabha": "{lokSabha} Lok Sabha",
+    "billsInCharge": "Government Bills in their charge when introduced"
   },
   "ministries": {
     "title": "Ministries",
@@ -166,7 +176,69 @@
   },
   "ministry": {
     "back": "← All Ministries",
-    "ministers": "Ministers today"
+    "ministers": "Ministers today",
+    "bills": "Government Bills"
+  },
+  "house": {
+    "LS": "Lok Sabha",
+    "RS": "Rajya Sabha"
+  },
+  "bills": {
+    "title": "Bills of the 18th Lok Sabha",
+    "intro": "Every Bill introduced in the 18th Lok Sabha, and every Bill from the Rajya Sabha that it has taken up, newest first. A Government Bill is introduced by a Minister; a Private Member's Bill by a Member who is not a Minister.",
+    "government": "Government Bills",
+    "privateMembers": "Private Member's Bills",
+    "notLoaded": "The official list of Bills has not been loaded yet."
+  },
+  "bill": {
+    "back": "← All Bills",
+    "number": "{house} Bill No. {number} of {year}",
+    "kinds": {
+      "government": "Government Bill",
+      "private_member": "Private Member's Bill"
+    },
+    "introduced": "Introduced {date}",
+    "status": "Status",
+    "statuses": {
+      "pending": "Pending",
+      "passed": "Passed by both Houses",
+      "assented": "Assented",
+      "withdrawn": "Withdrawn",
+      "negatived": "Negatived",
+      "removed": "Removed",
+      "lapsed": "Lapsed",
+      "repealed": "Repealed",
+      "part_discussed": "Part-discussed"
+    },
+    "statusUnclear": "Not clear: the official entries give more than one status",
+    "act": "Act {number} of {year}",
+    "actNoYear": "Act {number}",
+    "category": "Category",
+    "ministry": "Ministry",
+    "minister": "Minister in charge",
+    "member": "Member in charge",
+    "asPrinted": "As printed on the Bill as introduced: “{line}”",
+    "noMinister": "Not shown: it could not be read from the Bill's text as introduced.",
+    "stages": "Stages in both Houses",
+    "stage": {
+      "introduced": "Introduced in the {house}",
+      "passed": "Passed by the {house}",
+      "assented": "Assented to by the President"
+    },
+    "notReached": "—",
+    "noDate": "Date not given in the official record",
+    "texts": "Official texts",
+    "documents": {
+      "as_introduced": "As introduced",
+      "as_passed_by_lok_sabha": "As passed by the Lok Sabha",
+      "as_passed_by_rajya_sabha": "As passed by the Rajya Sabha",
+      "as_passed_by_both_houses": "As passed by both Houses",
+      "errata": "Corrigendum",
+      "committee_report": "Committee report",
+      "gazette": "Gazette notification",
+      "synopsis": "Synopsis"
+    },
+    "document": "{label} ↗"
   },
   "attendance": {
     "title": "Attendance",

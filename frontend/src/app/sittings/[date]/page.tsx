@@ -1,10 +1,13 @@
-// A Sitting: its date, Session and Sitting period, and its Attendance. Later tickets add
-// its papers, Questions, Bills and debate items.
+// A Sitting: its date, Session and Sitting period, the Bills introduced in or passed by
+// the Lok Sabha that day, and its Attendance. Later tickets add its papers, Questions
+// and debate items.
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { findSitting } from "@/lib/api";
+import { stageTitle } from "@/lib/bills";
 import { formatDate, formatRange } from "@/lib/dates";
-import { format, getMessages } from "@/lib/messages";
+import { format, getMessages, list } from "@/lib/messages";
+import { BillList, BillSources } from "../../BillList";
 import { SittingAttendance } from "../../SittingAttendance";
 import { SourceNote } from "../../SourceNote";
 
@@ -14,6 +17,7 @@ export default async function SittingPage({ params }: PageProps<"/sittings/[date
   if (!sitting) notFound();
 
   const period = sitting.sitting_period;
+  const stagesToday = new Map(sitting.bills.map((moved) => [moved.bill.slug, moved.stages]));
   return (
     <>
       <p className="back">
@@ -29,8 +33,16 @@ export default async function SittingPage({ params }: PageProps<"/sittings/[date
           })}
         </p>
       )}
+      {sitting.bills.length > 0 && (
+        <BillList
+          title={m.sitting.bills}
+          bills={sitting.bills.map((moved) => moved.bill)}
+          detail={(bill) => list((stagesToday.get(bill.slug) ?? []).map(stageTitle))}
+        />
+      )}
       {sitting.source && <SourceNote source={sitting.source} />}
       {sitting.debates_source && <SourceNote source={sitting.debates_source} fetchedAt={m.source.debatesFetchedAt} />}
+      {sitting.bills.length > 0 && <BillSources sources={sitting.bills_sources} />}
       {sitting.attendance ? (
         <SittingAttendance attendance={sitting.attendance} />
       ) : (

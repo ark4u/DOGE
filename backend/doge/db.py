@@ -58,6 +58,8 @@ MINISTERS = "minister"
 SPEAKER = "speaker"
 DEPUTY_SPEAKER = "deputy_speaker"
 LEADER_OF_THE_OPPOSITION = "leader_of_the_opposition"
+# The Bills list, as of its earliest page read in a load.
+BILLS = "bill"
 
 
 def debate_dates_source(session: int) -> str:
@@ -232,6 +234,64 @@ attendance = Table(
     Column("date", Date, primary_key=True),
     Column("code", Text, nullable=False),
     CheckConstraint("code IN ('S', 'S*', 'S#', 'NS', 'NS@', 'NR')", name="attendance_code"),
+)
+
+# A Bill introduced in the 18th Lok Sabha, or introduced in the Rajya Sabha and taken up
+# by the 18th Lok Sabha (ADR 0001): numbered by the House it was introduced in ("LS" or
+# "RS") as that House writes it ("158", "LIV"). Its dates are those of its stages, each
+# None until reached or when the source gives none; `status` is None when the source's
+# statuses disagree and its dates do not settle them (doge.bills).
+#
+# Who is in charge of it, as the source names them, is `in_charge`: the Member in the
+# Bills list for a Private Member's Bill, or the line on the back cover of a Government
+# Bill's text. `in_charge_person_id` is the Person that name matches, None when it
+# matches no one or more than one. `ministry` is the Ministry as the Bills list writes
+# it, and `ministry_id` the one it matches. `fetched_at` is when the list was read.
+bill = Table(
+    "bill",
+    metadata,
+    Column("id", Integer, Identity(), primary_key=True),
+    Column("slug", Text, nullable=False, unique=True),
+    Column("house", Text, nullable=False),
+    Column("number", Text, nullable=False),
+    Column("year", SmallInteger, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("category", Text),
+    Column("ministry", Text),
+    Column("ministry_id", Integer, ForeignKey("ministry.id")),
+    Column("in_charge", Text),
+    Column("in_charge_person_id", Integer, ForeignKey("person.id")),
+    Column("introduced_date", Date, nullable=False),
+    Column("passed_lok_sabha_date", Date),
+    Column("passed_rajya_sabha_date", Date),
+    Column("assented_date", Date),
+    Column("act_number", Text),
+    Column("act_year", SmallInteger),
+    Column("status", Text),
+    Column("fetched_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("house", "number", "year"),
+    CheckConstraint("house IN ('LS', 'RS')", name="bill_house"),
+    CheckConstraint("kind IN ('government', 'private_member')", name="bill_kind"),
+)
+
+# The official texts and papers a Bill's entry links to (doge.sansad.BillDocument).
+bill_document = Table(
+    "bill_document",
+    metadata,
+    Column("bill_id", Integer, ForeignKey("bill.id", ondelete="CASCADE"), primary_key=True),
+    Column("kind", Text, primary_key=True),
+    Column("url", Text, nullable=False),
+)
+
+# The back covers of Government Bills' texts as introduced, by the text's address, read
+# once for the Minister in charge; `back_cover` is None when it has no text to read.
+bill_text = Table(
+    "bill_text",
+    metadata,
+    Column("url", Text, primary_key=True),
+    Column("back_cover", Text),
+    Column("fetched_at", DateTime(timezone=True), nullable=False),
 )
 
 # Our own copies of official Member photos, by the address they came from (ADR 0004).
