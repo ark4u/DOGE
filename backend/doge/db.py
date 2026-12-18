@@ -3,6 +3,8 @@ how the loader and the read API name its tables."""
 
 from __future__ import annotations
 
+from datetime import date
+
 from sqlalchemy import (
     ARRAY,
     BigInteger,
@@ -61,6 +63,15 @@ LEADER_OF_THE_OPPOSITION = "leader_of_the_opposition"
 def debate_dates_source(session: int) -> str:
     """Each Session's debate dates are read on their own, so each has its own row."""
     return f"debate_dates/{session}"
+
+
+def attendance_source(day: date) -> str:
+    """Each Sitting's attendance is read on its own, so each has its own row."""
+    return f"attendance/{day.isoformat()}"
+
+
+# All the Sittings' attendance rows: the prefix every attendance_source shares.
+ATTENDANCE_SOURCES = "attendance/"
 
 
 # A date on which the Lok Sabha is scheduled to sit, according to its official calendar.
@@ -172,7 +183,9 @@ ministry = Table(
 )
 
 # A dated position a Person holds (doge.offices.OfficeKind), from its first day to
-# its last, or still held while `last_date` is None. A Minister's Office has a level
+# its last, or still held while `last_date` is None. `end_not_published` marks an Office
+# that is over although its source publishes no last day: `last_date` is then None
+# too, and no end date is ever guessed. A Minister's Office has a level
 # and the Ministries in `office_ministry`. `source_url` is the sansad.in page that
 # gives its dates, and `fetched_at` when it was read.
 office = Table(
@@ -184,6 +197,7 @@ office = Table(
     Column("level", Text),
     Column("first_date", Date, nullable=False),
     Column("last_date", Date),
+    Column("end_not_published", Boolean, nullable=False, server_default="false"),
     Column("source_url", Text, nullable=False),
     Column("fetched_at", DateTime(timezone=True), nullable=False),
     CheckConstraint(
@@ -191,6 +205,7 @@ office = Table(
     ),
     CheckConstraint("(kind = 'minister') = (level IS NOT NULL)", name="office_level"),
     CheckConstraint("last_date IS NULL OR last_date >= first_date", name="office_dates"),
+    CheckConstraint("NOT end_not_published OR last_date IS NULL", name="office_end"),
 )
 
 office_ministry = Table(
@@ -198,6 +213,19 @@ office_ministry = Table(
     metadata,
     Column("office_id", Integer, ForeignKey("office.id", ondelete="CASCADE"), primary_key=True),
     Column("ministry_id", Integer, ForeignKey("ministry.id"), primary_key=True),
+)
+
+# A Member's code in the attendance register for one Sitting, as the Lok Sabha
+# Secretariat publishes it (doge.sansad.AttendanceCode). A Member's time in the House
+# runs from their first to their last Sitting here. A Sitting whose list is not
+# published yet has no rows.
+attendance = Table(
+    "attendance",
+    metadata,
+    Column("member_id", Integer, ForeignKey("member.id"), primary_key=True),
+    Column("date", Date, primary_key=True),
+    Column("code", Text, nullable=False),
+    CheckConstraint("code IN ('S', 'S*', 'S#', 'NS', 'NS@', 'NR')", name="attendance_code"),
 )
 
 # Our own copies of official Member photos, by the address they came from (ADR 0004).

@@ -30,16 +30,22 @@ export type Session = {
   source: Source | null;
   debates_source: Source | null;
 };
+// The register's codes, in the order of its legend.
+export const attendanceCodes = ["S", "S*", "S#", "NS", "NS@", "NR"] as const;
+export type AttendanceCode = (typeof attendanceCodes)[number];
+export type SittingAttendanceEntry = { slug: string; name: string; constituency: string; code: AttendanceCode };
 export type Sitting = {
   date: string;
   session: number;
   sitting_period: SittingPeriod | null;
   source: Source | null;
   debates_source: Source | null;
+  // Every Member in the day's attendance list; null until it is loaded and published.
+  attendance: { entries: SittingAttendanceEntry[]; source: Source } | null;
 };
 
 export type Party = { name: string; short_name: string };
-export type Constituency = { name: string; state: string; state_slug: string };
+export type Constituency = { name: string; state: string; state_slug: string; slug: string };
 export type MemberBrief = { slug: string; name: string; party: Party };
 // A Constituency with its sitting Member, or none while it is vacant.
 export type ConstituencyWithMember = Constituency & { member: MemberBrief | null };
@@ -61,13 +67,29 @@ export type MinisterLevel =
   | "minister_of_state_independent_charge"
   | "minister_of_state";
 export type MinistryBrief = { slug: string; name: string };
-// A dated position a Person holds; last_date is null while it is still held.
+// A dated position a Person holds; last_date is null while it is still held, and when it is
+// over but its last day is not published (end_not_published).
 export type Office = {
   kind: OfficeKind;
   level: MinisterLevel | null;
   ministries: MinistryBrief[];
   first_date: string;
   last_date: string | null;
+  end_not_published: boolean;
+  source: Source;
+};
+
+// From the Member's first to their last Sitting in the attendance lists.
+export type TimeInHouse = { first_sitting: string; last_sitting: string };
+// Signed the register on `signed` of `sittings` Sittings; `sittings` is 0 when the figure
+// applies on none of them. Sittings marked "not required" (NR) are in neither number:
+// `not_required` puts them down to the Office held then (null: no Office explains them).
+export type MemberAttendance = {
+  signed: number;
+  sittings: number;
+  not_required: { office: Office | null; sittings: number }[];
+  house_average: { share: number; members: number } | null;
+  data_up_to: string;
   source: Source;
 };
 
@@ -84,6 +106,27 @@ export type Member = {
   source: Source;
   person_slug: string;
   offices: Office[];
+  time_in_house: TimeInHouse | null;
+  attendance: MemberAttendance | null;
+};
+
+export type ConstituencyMember = {
+  slug: string;
+  name: string;
+  party: Party;
+  sitting: boolean;
+  time_in_house: TimeInHouse | null;
+};
+// A run of Sittings at which no Member sat for the Constituency; `until` is the next
+// Member's first Sitting, null while it lasts.
+export type Vacancy = { first_sitting: string; last_sitting: string; sittings: number; until: string | null };
+export type ConstituencyPage = Constituency & {
+  member: MemberBrief | null;
+  members: ConstituencyMember[];
+  vacancies: Vacancy[];
+  sources: ListSources | null;
+  attendance_source: Source | null;
+  data_up_to: string | null;
 };
 
 export type Membership = { slug: string; lok_sabha: number; constituency: Constituency; sitting: boolean };
@@ -161,6 +204,10 @@ export function findState(slug: string): Promise<State | null> {
 
 export function findMember(id: string): Promise<Member | null> {
   return find<Member>(`/members/${encodeURIComponent(id)}`);
+}
+
+export function findConstituency(slug: string): Promise<ConstituencyPage | null> {
+  return find<ConstituencyPage>(`/constituencies/${encodeURIComponent(slug)}`);
 }
 
 export function findPerson(slug: string): Promise<Person | null> {

@@ -34,6 +34,7 @@ def test_search_finds_a_member_by_a_name_written_without_title_or_initials(engin
             "name": "Rajahmundry",
             "state": "Andhra Pradesh",
             "state_slug": "andhra-pradesh",
+            "slug": "rajahmundry-andhra-pradesh",
             "member": {
                 "slug": "4022-rajahmundry-andhra-pradesh",
                 "name": "D. Purandeswari",
@@ -91,7 +92,13 @@ def test_search_finds_a_vacant_constituency_and_says_it_has_no_member(engine: En
     found = site.get("/search?q=srinagar", FETCHED)
 
     assert found["results"] == [
-        {"name": "Srinagar", "state": "Jammu and Kashmir", "state_slug": "jammu-and-kashmir", "member": None}
+        {
+            "name": "Srinagar",
+            "state": "Jammu and Kashmir",
+            "state_slug": "jammu-and-kashmir",
+            "slug": "srinagar-jammu-and-kashmir",
+            "member": None,
+        }
     ]
 
 
@@ -159,7 +166,12 @@ def test_the_member_page_gives_the_register_entry_credited_to_its_source(engine:
         "mpsno": 4022,
         "name": "D. Purandeswari",
         "sitting": True,
-        "constituency": {"name": "Rajahmundry", "state": "Andhra Pradesh", "state_slug": "andhra-pradesh"},
+        "constituency": {
+            "name": "Rajahmundry",
+            "state": "Andhra Pradesh",
+            "state_slug": "andhra-pradesh",
+            "slug": "rajahmundry-andhra-pradesh",
+        },
         "party": {
             "name": "Bharatiya Janata Party",
             "short_name": "BJP",
@@ -176,6 +188,9 @@ def test_the_member_page_gives_the_register_entry_credited_to_its_source(engine:
         },
         "person_slug": "4022-d-purandeswari",
         "offices": [],
+        # Before the attendance step runs, there is no Attendance and no time in the House.
+        "time_in_house": None,
+        "attendance": None,
     }
 
 

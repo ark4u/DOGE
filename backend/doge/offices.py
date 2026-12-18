@@ -152,6 +152,17 @@ def held_periods(period: str, since: date) -> Read[Period]:
     return Read(periods, doubts)
 
 
+def period_start(period: str) -> tuple[date, date] | None:
+    """The earliest and latest day on which a period in a position history could have
+    begun: "23-Nov-2024 - " on 23 Nov 2024, "June 2024" between 1 and 30 June 2024.
+    None when its first date cannot be read."""
+    parts = [part.strip(" ,.") for part in _NEXT.split(" ".join(re.sub(r"<[^>]*>", " ", period).lower().split()))]
+    first = next((part for part in parts if part), None)
+    if first is None:
+        return None
+    return _bounds(_split_to(_OPEN_END.sub("", first).strip())[0])
+
+
 # --- Positions -------------------------------------------------------------------
 
 _LEVELS: Sequence[tuple[re.Pattern[str], MinisterLevel]] = [

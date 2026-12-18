@@ -13,11 +13,16 @@ Offices from `held_offices`:
     shown_as = measured.not_applicable                    # "not applicable while ..."
 
     house_average([figure_or_none_for_each_member])       # None is left out
+
+Attendance is the one figure whose Sittings are not chosen by Office: the register
+marks a Member "not required to sign" (NR) on each Sitting it does not apply to, and
+those codes decide it. Offices only name why: `not_required_while` puts each NR Sitting
+down to the Office held on it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from statistics import fmean
@@ -26,17 +31,26 @@ from sqlalchemy import Connection, select
 
 from doge.db import office, person
 from doge.offices import MinisterLevel, OfficeKind
+from doge.sansad import AttendanceCode
 
 
 @dataclass(frozen=True)
 class HeldOffice:
     """An Office a Person held, from its first day to its last, or still held while
-    `last_date` is None."""
+    `last_date` is None.
+
+    `end_not_published` marks an Office that is over although no last day is published
+    for it (Dharmendra Pradhan's Education Office: his history leaves it open, the
+    Council of Ministers list no longer names him). No end date is guessed, so it covers
+    every day from its first, as one still held does: a figure that must not count such
+    an Office past its real end should rely on something else, as Attendance relies on
+    the register's own codes."""
 
     kind: OfficeKind
     level: MinisterLevel | None
     first_date: date
     last_date: date | None
+    end_not_published: bool = False
 
     def covers(self, day: date) -> bool:
         return self.first_date <= day and (self.last_date is None or day <= self.last_date)
@@ -46,7 +60,14 @@ def held_offices(connection: Connection) -> dict[int, list[HeldOffice]]:
     """The Offices loaded for each Member of the Lok Sabha, by their Lok Sabha number,
     earliest first. A Member who holds none is not in it."""
     rows = connection.execute(
-        select(person.c.mpsno, office.c.kind, office.c.level, office.c.first_date, office.c.last_date)
+        select(
+            person.c.mpsno,
+            office.c.kind,
+            office.c.level,
+            office.c.first_date,
+            office.c.last_date,
+            office.c.end_not_published,
+        )
         .select_from(office)
         .join(person, person.c.id == office.c.person_id)
         .where(person.c.mpsno.is_not(None))
@@ -55,7 +76,9 @@ def held_offices(connection: Connection) -> dict[int, list[HeldOffice]]:
     held: dict[int, list[HeldOffice]] = {}
     for row in rows:
         level = MinisterLevel(row.level) if row.level else None
-        held.setdefault(row.mpsno, []).append(HeldOffice(OfficeKind(row.kind), level, row.first_date, row.last_date))
+        held.setdefault(row.mpsno, []).append(
+            HeldOffice(OfficeKind(row.kind), level, row.first_date, row.last_date, row.end_not_published)
+        )
     return held
 
 
@@ -107,3 +130,48 @@ def house_average(figures: Iterable[float | None]) -> float | None:
     apply to at all, who is left out; with no such Members there is no average."""
     applicable = [figure for figure in figures if figure is not None]
     return fmean(applicable) if applicable else None
+
+
+# The register's codes that count as signing it: on paper, by the app, both, and "present
+# but forgot to sign". NS counts as not signed. NR ("not required") is in neither number.
+SIGNED = frozenset(
+    {
+        AttendanceCode.SIGNED,
+        AttendanceCode.SIGNED_BY_APP,
+        AttendanceCode.SIGNED_BOTH_WAYS,
+        AttendanceCode.PRESENT_BUT_FORGOT_TO_SIGN,
+    }
+)
+NOT_SIGNED = frozenset({AttendanceCode.NOT_SIGNED})
+
+
+@dataclass(frozen=True)
+class Attendance:
+    """A Member's Attendance over their own time in the House: they signed the register
+    on `signed` of `sittings` Sittings. The `not_required` Sittings are in neither number."""
+
+    signed: int
+    sittings: int
+    not_required: int
+
+    @property
+    def share(self) -> float | None:
+        """The part of their Sittings on which they signed; None when the figure applies
+        on none of them, so that it is left out of the House average."""
+        return self.signed / self.sittings if self.sittings else None
+
+
+def count_attendance(codes: Mapping[AttendanceCode, int]) -> Attendance:
+    """A Member's Attendance from how many of their Sittings carry each code."""
+    signed = sum(count for code, count in codes.items() if code in SIGNED)
+    not_signed = sum(count for code, count in codes.items() if code in NOT_SIGNED)
+    return Attendance(signed, signed + not_signed, codes.get(AttendanceCode.NOT_REQUIRED, 0))
+
+
+def not_required_while(days: Iterable[date], offices: Iterable[HeldOffice]) -> Measured:
+    """Puts each Sitting on which a Member was not required to sign down to the Office
+    they held that day, so the figure can say "not applicable while <Office>". Any
+    Office counts: by practice Ministers, the Speaker, the Deputy Speaker and the Leader
+    of the Opposition do not sign. The result's `sittings` are the days no loaded
+    Office explains."""
+    return measure_over(days, offices, not_while=frozenset(OfficeKind))

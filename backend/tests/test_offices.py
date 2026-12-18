@@ -63,6 +63,7 @@ def minister(level: str, ministries: dict[str, str], first: str, url: str, last:
         "ministries": [{"slug": slug, "name": name} for slug, name in ministries.items()],
         "first_date": first,
         "last_date": last,
+        "end_not_published": False,
         "source": source(url),
     }
 
@@ -118,6 +119,7 @@ def test_the_speaker_and_the_leader_of_the_opposition_come_from_their_pages(engi
             "ministries": [],
             "first_date": "2024-06-26",
             "last_date": None,
+            "end_not_published": False,
             "source": source(speaker_page),
         },
     ]
@@ -128,6 +130,7 @@ def test_the_speaker_and_the_leader_of_the_opposition_come_from_their_pages(engi
             "ministries": [],
             "first_date": "2024-06-09",
             "last_date": None,
+            "end_not_published": False,
             "source": source("https://sansad.in/ls/about/leader-of-opposition"),
         }
     ]
@@ -145,12 +148,18 @@ def test_a_vacant_office_and_an_undated_end_are_reported_not_guessed(
     with engine.connect() as connection:
         assert connection.execute(select(func.count()).where(office.c.kind == OfficeKind.DEPUTY_SPEAKER)).scalar() == 0
     # Dharmendra Pradhan's history leaves his Education Office open, but the Council of
-    # Ministers list no longer names him: its end is not published, so it is not loaded.
+    # Ministers list no longer names him: it is over, and its end is not published. It is
+    # loaded with its first day, and no end date is made up.
     assert [m for m in caplog.messages if m.startswith("LS 3999")] == [
         "LS 3999 is not in the Council of Ministers list, but their position history gives no end to their "
-        "Office as cabinet_minister since 2024-06-09; it is left out until an end date is published"
+        "Office as cabinet_minister since 2024-06-09; it is loaded with its end date not published"
     ]
-    assert site.get(SAMBALPUR, FETCHED)["offices"] == []
+    education = {"education": "Ministry of Education"}
+    assert site.get(SAMBALPUR, FETCHED)["offices"] == [
+        minister("cabinet_minister", education, "2024-06-09", history_page(3999)) | {"end_not_published": True}
+    ]
+    # It is not held today, so he is not among the Ministers who answer for Education.
+    assert "Dharmendra Pradhan" not in names(site.get("/ministries/education", FETCHED))
     # Nothing else in the 18th Lok Sabha's answers is in doubt.
     assert [r for r in caplog.records if r.levelno >= logging.WARNING and "3999" not in r.getMessage()] == []
 
@@ -223,6 +232,7 @@ def test_a_rajya_sabha_minister_gets_a_person_page_with_no_record(engine: Engine
                 ],
                 "first_date": "2024-06-09",
                 "last_date": None,
+                "end_not_published": False,
                 "source": source("https://sansad.in/rs/members/biography/2288", credit="Rajya Sabha Secretariat"),
             }
         ],
@@ -250,7 +260,7 @@ def test_a_person_page_gathers_their_memberships_and_offices(engine: Engine) -> 
         {
             "slug": "4716-kota-rajasthan",
             "lok_sabha": 18,
-            "constituency": {"name": "Kota", "state": "Rajasthan", "state_slug": "rajasthan"},
+            "constituency": {"name": "Kota", "state": "Rajasthan", "state_slug": "rajasthan", "slug": "kota-rajasthan"},
             "sitting": True,
         }
     ]
@@ -319,6 +329,7 @@ def test_a_member_who_becomes_a_minister_partway_through_the_term(engine: Engine
             "ministries": [tourism],
             "first_date": "2027-01-05",
             "last_date": None,
+            "end_not_published": False,
             "source": source(history_page(MADE_UP), joined),
         }
     ]

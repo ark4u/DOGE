@@ -65,10 +65,26 @@ def test_loading_twice_on_one_day_changes_nothing_but_the_fetch_times(engine: En
     assert after[3]["source"]["fetched_at"] == "2026-12-18T18:00:00+05:30"
 
 
-def test_a_member_who_leaves_the_list_no_longer_holds_the_constituency(engine: Engine) -> None:
+def listed_as(members: SavedResponse, mpsno: int, status: str) -> SavedResponse:
+    """The Member list with one Member's status changed, as when they die or resign."""
+    entry(members, mpsno).update(status=status)
+    return members
+
+
+@pytest.mark.parametrize(
+    ("leave", "last_named"),
+    [
+        # sansad.in lists a Member who died or resigned with that status: the list of 19 Dec
+        # still names them.
+        (lambda members: listed_as(members, 5814, "Died"), "2026-12-19T06:00:00+05:30"),
+        (lambda members: without(members, 5814), "2026-12-18T10:17:00+05:30"),
+    ],
+    ids=["listed as died", "gone from the list"],
+)
+def test_a_member_who_leaves_no_longer_holds_the_constituency(engine: Engine, leave: Any, last_named: str) -> None:
     site = loaded(engine)
 
-    site.transport.saved = [without(saved(MEMBERS), 5814), saved(VACANT)]
+    site.transport.saved = [leave(saved(MEMBERS)), saved(VACANT)]
     load_members(engine, site.client(at("2026-12-19 06:00")))
 
     tamil_nadu = site.get("/states/tamil-nadu", FETCHED)
@@ -77,8 +93,8 @@ def test_a_member_who_leaves_the_list_no_longer_holds_the_constituency(engine: E
     page = site.get(DHARMAPURI, FETCHED)
     assert page["sitting"] is False
     # Their facts are as the last list that named them gave them.
-    assert page["party"]["as_of"] == "2026-12-18"
-    assert page["source"]["fetched_at"] == "2026-12-18T10:17:00+05:30"
+    assert page["party"]["as_of"] == last_named[:10]
+    assert page["source"]["fetched_at"] == last_named
 
 
 def test_a_changed_answer_fails_loudly_and_keeps_the_members_already_loaded(engine: Engine) -> None:
@@ -100,8 +116,9 @@ def test_a_changed_answer_fails_loudly_and_keeps_the_members_already_loaded(engi
 @pytest.mark.parametrize(
     ("change", "failure"),
     [
-        (lambda members: members.body["metaDatasDto"].update(totalElements=600), "cut short: 539 of 600"),
-        (lambda members: entry(members, 5814).update(status="Former"), "listed as 'Former'"),
+        (lambda members: members.body["metaDatasDto"].update(totalElements=600), "cut short: 545 of 600"),
+        (lambda members: entry(members, 5814).update(lastLoksabha=17), "listed as 'Sitting' in Lok Sabha 17"),
+        (lambda members: entry(members, 5814).update(status=" "), "empty name, Party, state, Constituency or status"),
         (lambda members: entry(members, 5814).update(lsExpr="18th"), "not a list of numbers"),
         (lambda members: members.body.update(membersDtoList=[]), "list is empty"),
         (lambda members: entry(members, 4022).update(constName="Dharmapuri", stateName="Tamil Nadu"), "more than one"),

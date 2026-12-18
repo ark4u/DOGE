@@ -153,10 +153,16 @@ class Party:
     short_name: str
 
 
+# How the Member list describes a Member who still holds their Constituency. A former
+# Member has another status, such as "Died" or "Resigned".
+SITTING = "Sitting"
+
+
 @dataclass(frozen=True)
-class SittingMember:
-    """A sitting Member as sansad.in's Member list gives them. `mpsno` is sansad.in's
-    lasting number for the Person, the same in every Lok Sabha."""
+class ListedMember:
+    """A Member of the 18th Lok Sabha as sansad.in's Member list gives them, sitting or
+    former. `mpsno` is sansad.in's lasting number for the Person, the same in every Lok
+    Sabha."""
 
     mpsno: int
     name: str
@@ -165,6 +171,32 @@ class SittingMember:
     constituency: str
     lok_sabhas: tuple[int, ...]
     photo_url: str | None
+    status: str = SITTING
+
+    @property
+    def sitting(self) -> bool:
+        return self.status == SITTING
+
+
+class AttendanceCode(StrEnum):
+    """The codes of the Lok Sabha's attendance register, as its legend
+    (api_ls/member/attendance-legends) gives them."""
+
+    SIGNED = "S"
+    SIGNED_BY_APP = "S*"
+    SIGNED_BOTH_WAYS = "S#"
+    NOT_SIGNED = "NS"
+    PRESENT_BUT_FORGOT_TO_SIGN = "NS@"
+    NOT_REQUIRED = "NR"
+
+
+@dataclass(frozen=True)
+class AttendanceEntry:
+    """One Member's line in a Sitting's attendance list."""
+
+    mpsno: int
+    name: str
+    code: AttendanceCode
 
 
 @dataclass(frozen=True)
@@ -295,6 +327,10 @@ MEMBER_FIELDS = frozenset(
     }
 )
 
+# The fields of a Sitting's attendance list that DOGE keeps: each Member's number,
+# name, code and seat (division) number.
+ATTENDANCE_FIELDS = frozenset({"mpsno", "memberName", "attendanceStatus", "division"})
+
 # The fields of the Council of Ministers list that DOGE keeps; its phone numbers and
 # email addresses are not among them.
 COUNCIL_FIELDS = frozenset({"mpsno", "fullName", "house", "lastLoksabha", "position", "photoUrl"})
@@ -339,11 +375,26 @@ class SourceClient:
         fetched = self._get_json("/api_ls/debate/uncorrected-session-dates", params)
         return Fetched(fetched.url, fetched.fetched_at, _parse_debate_dates(fetched.url, fetched.value))
 
-    def sitting_members(self) -> Fetched[list[SittingMember]]:
-        """The 18th Lok Sabha's sitting Members, as the Members page lists them."""
-        params: dict[str, str | int] = {"loksabha": LOK_SABHA, "size": 600, "page": 1, "locale": "en", "sitting": 1}
+    def members(self) -> Fetched[list[ListedMember]]:
+        """Every Member of the 18th Lok Sabha, sitting or former, as the Member list gives
+        them. Asked without `sitting=1`, which the Members page adds to list only the
+        sitting ones, it also lists those who died or resigned."""
+        params: dict[str, str | int] = {"loksabha": LOK_SABHA, "size": 600, "page": 1, "locale": "en"}
         fetched = self._get_json("/api_ls/member", params, keep=MEMBER_FIELDS)
-        return Fetched(fetched.url, fetched.fetched_at, _parse_sitting_members(fetched.url, fetched.value))
+        return Fetched(fetched.url, fetched.fetched_at, _parse_members(fetched.url, fetched.value))
+
+    def attendance(self, session: int, day: date) -> Fetched[list[AttendanceEntry]]:
+        """The attendance list of one Sitting of the 18th Lok Sabha: each Member's code in
+        the register. It is empty until the Secretariat publishes it, and for a day the
+        House did not sit."""
+        params: dict[str, str | int] = {
+            "loksabha": LOK_SABHA,
+            "session": session,
+            "dateOfAttendance": day.strftime("%Y/%m/%d"),
+            "locale": "en",
+        }
+        fetched = self._get_json("/api_ls/member/getMemberAttendanceDateWise", params, keep=ATTENDANCE_FIELDS)
+        return Fetched(fetched.url, fetched.fetched_at, _parse_attendance(fetched.url, fetched.value))
 
     def vacant_constituencies(self) -> Fetched[list[VacantConstituency]]:
         """The 18th Lok Sabha's Constituencies that have no Member at present."""
@@ -389,7 +440,8 @@ class SourceClient:
     ) -> Fetched[Any]:
         """With `keep`, only those fields keep their values, and an answer that is not
         JSON is archived with no body."""
-        url = SANSAD + path + (f"?{urlencode(params)}" if params else "")
+        # Dates such as 2026/12/03 go as sansad.in's own pages send them, slashes unescaped.
+        url = SANSAD + path + (f"?{urlencode(params, safe='/')}" if params else "")
         fetched = self._fetch(url, partial(_cut_down, keep=keep) if keep is not None else None)
         try:
             return Fetched(url, fetched.fetched_at, json.loads(fetched.value))
@@ -509,7 +561,7 @@ def _parse_debate_dates(url: str, data: Any) -> list[date]:
         raise ShapeChanged(url, "a debate date is not yyyy-mm-dd") from e
 
 
-def _parse_sitting_members(url: str, data: Any) -> list[SittingMember]:
+def _parse_members(url: str, data: Any) -> list[ListedMember]:
     match data:
         case {"metaDatasDto": {"totalElements": int(total)}, "membersDtoList": list(entries)}:
             pass
@@ -525,7 +577,7 @@ def _parse_sitting_members(url: str, data: Any) -> list[SittingMember]:
 _LOK_SABHAS = re.compile(r"\d+(,\d+)*")
 
 
-def _parse_member(url: str, entry: Any) -> SittingMember:
+def _parse_member(url: str, entry: Any) -> ListedMember:
     match entry:
         case {
             "mpsno": int(mpsno),
@@ -541,10 +593,10 @@ def _parse_member(url: str, entry: Any) -> SittingMember:
             pass
         case _:
             raise ShapeChanged(url, f"a Member entry lacks a field the loader reads: {_brief(entry)}")
-    name, party, state, constituency = (_tidy(text) for text in (name, party, state, constituency))
-    if not (name and party and state and constituency):
-        raise ShapeChanged(url, f"Member {mpsno} has an empty name, Party, state or Constituency")
-    if status != "Sitting" or last_lok_sabha != LOK_SABHA:
+    name, party, state, constituency, status = (_tidy(text) for text in (name, party, state, constituency, status))
+    if not (name and party and state and constituency and status):
+        raise ShapeChanged(url, f"Member {mpsno} has an empty name, Party, state, Constituency or status")
+    if last_lok_sabha != LOK_SABHA:
         raise ShapeChanged(url, f"Member {mpsno} is listed as {status!r} in Lok Sabha {last_lok_sabha}")
     lok_sabhas = lok_sabhas.replace(" ", "")
     if not _LOK_SABHAS.fullmatch(lok_sabhas):
@@ -553,7 +605,7 @@ def _parse_member(url: str, entry: Any) -> SittingMember:
     if photo_url is not None and not isinstance(photo_url, str):
         raise ShapeChanged(url, f"Member {mpsno}'s imageUrl is not text")
     photo_url = (photo_url or "").strip() or None
-    return SittingMember(
+    return ListedMember(
         mpsno=mpsno,
         name=name,
         party=Party(party, _tidy(party_short)),
@@ -561,7 +613,27 @@ def _parse_member(url: str, entry: Any) -> SittingMember:
         constituency=constituency,
         lok_sabhas=tuple(sorted({int(number) for number in lok_sabhas.split(",")})),
         photo_url=photo_url,
+        status=status,
     )
+
+
+def _parse_attendance(url: str, data: Any) -> list[AttendanceEntry]:
+    if not isinstance(data, list):
+        raise ShapeChanged(url, "expected a list of Members' attendance")
+    entries: dict[int, AttendanceEntry] = {}
+    for item in data:
+        match item:
+            case {"mpsno": int(mpsno), "memberName": str(name), "attendanceStatus": str(code)}:
+                pass
+            case _:
+                raise ShapeChanged(url, f"an attendance entry lacks a field the loader reads: {_brief(item)}")
+        code = code.strip()
+        if code not in tuple(AttendanceCode):
+            raise ShapeChanged(url, f"Member {mpsno} has an attendance code the register's legend does not give: {code!r}")
+        entry = AttendanceEntry(mpsno, _tidy(name), AttendanceCode(code))
+        if entries.setdefault(mpsno, entry) != entry:
+            raise ShapeChanged(url, f"Member {mpsno} is listed twice with different codes")
+    return list(entries.values())
 
 
 def _parse_vacant_constituencies(url: str, data: Any) -> list[VacantConstituency]:
