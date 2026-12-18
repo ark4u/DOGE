@@ -41,6 +41,12 @@ ATTENDANCE = "attendance-2026-12-18.json"
 PAPERS = "day-papers-2026-12-19.json"
 # The Lok Sabha's home page, whose settings give its live video.
 HOME = "lok-sabha-home-2026-12-19.json"
+BILLS_LS = "bills-lok-sabha-2026-12-18.json"
+# The two Rajya Sabha lists: its Bills passed by the Lok Sabha, and by the Rajya Sabha,
+# since the 18th Lok Sabha first sat.
+BILLS_RS = "bills-rajya-sabha-2026-12-18.json"
+# The back cover of each Government Bill's text as introduced, as the loader archived it.
+BILL_TEXTS = "bill-texts-2026-12-18.json"
 
 
 def debate_dates_url(session: int) -> str:
@@ -74,6 +80,12 @@ def saved_offices() -> list[SavedResponse]:
     """Fresh copies of the saved answers the offices step reads: the Council of
     Ministers, every position history and the three Office pages."""
     return [saved(COUNCIL), *SavedResponse.from_file(FIXTURES / POSITIONS), *map(saved, OFFICE_PAGES)]
+
+
+def saved_bills() -> list[SavedResponse]:
+    """Fresh copies of the saved answers the bills step reads: the three Bills lists and
+    the back covers of the Government Bills' texts."""
+    return [saved(BILLS_LS), *SavedResponse.from_file(FIXTURES / BILLS_RS), *SavedResponse.from_file(FIXTURES / BILL_TEXTS)]
 
 
 def saved_sessions() -> list[SavedResponse]:

@@ -1,10 +1,12 @@
-// A Session: its Sitting periods, the Recesses between them, and its Sittings.
+// A Session: its Sitting periods, the Recesses between them, its Sittings, and the Bills
+// the Lok Sabha passed during it.
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
 import { findSession } from "@/lib/api";
 import { formatRange, formatShortDay } from "@/lib/dates";
 import { format, getMessages, list, plural } from "@/lib/messages";
+import { BillList, BillSources } from "../../BillList";
 import { SourceNote } from "../../SourceNote";
 
 export default async function SessionPage({ params }: PageProps<"/sessions/[session]">) {
@@ -62,10 +64,15 @@ export default async function SessionPage({ params }: PageProps<"/sessions/[sess
         </p>
       )}
 
+      {session.bills_sources.length > 0 && (
+        <BillList title={plural(m.sessionPage.billsPassed, session.bills_passed.length)} bills={session.bills_passed} />
+      )}
+
       {session.source && <SourceNote source={session.source} />}
       {session.debates_source && (
         <SourceNote source={session.debates_source} fetchedAt={m.source.debatesFetchedAt} />
       )}
+      <BillSources sources={session.bills_sources} />
     </>
   );
 }

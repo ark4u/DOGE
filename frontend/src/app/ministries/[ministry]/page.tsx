@@ -1,11 +1,12 @@
 // A Ministry's page: the Ministers who answer for it today, most senior first, each since
-// the date the official record gives.
+// the date the official record gives, and its Government Bills.
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { findMinistry } from "@/lib/api";
 import { format, getMessages } from "@/lib/messages";
 import { officePeriod, officeTitle } from "@/lib/offices";
+import { BillList, BillSources } from "../../BillList";
 import { SourceNote } from "../../SourceNote";
 
 const m = getMessages();
@@ -44,7 +45,9 @@ export default async function MinistryPage(props: PageProps<"/ministries/[minist
       ) : (
         <p className="sub">{m.ministries.nobody}</p>
       )}
+      {ministry.bills.length > 0 && <BillList title={m.ministry.bills} bills={ministry.bills} />}
       {ministry.source && <SourceNote source={ministry.source} fetchedAt={m.source.councilFetchedAt} />}
+      {ministry.bills.length > 0 && <BillSources sources={ministry.bills_sources} />}
     </>
   );
 }

@@ -20,7 +20,7 @@ import os
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
@@ -31,9 +31,11 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 
 from doge import CONSTITUENCIES, FIRST_SITTING, LOK_SABHA
 from doge.archive import RawArchive
+from doge.bills import Bill, InCharge, Match, Names, describe, in_charge, merge, ministry_key, text_as_introduced
 from doge.clock import IST, clock_from_env
 from doge.clock import today as today_in_india
 from doge.db import (
+    BILLS,
     DEPUTY_SPEAKER,
     LEADER_OF_THE_OPPOSITION,
     LIVE_VIDEO,
@@ -44,6 +46,9 @@ from doge.db import (
     VACANT_CONSTITUENCIES,
     attendance,
     attendance_source,
+    bill,
+    bill_document,
+    bill_text,
     constituency,
     day_paper,
     day_papers_source,
@@ -79,6 +84,8 @@ from doge.record import HeldOffice, held_offices, not_required_while
 from doge.sansad import (
     AttendanceCode,
     AttendanceEntry,
+    BillKind,
+    BillRecord,
     CouncilMinister,
     DayPaper,
     Fetched,
@@ -992,6 +999,201 @@ def load_live_video(engine: Engine, client: SourceClient) -> int:
     return 1
 
 
+def load_bills(engine: Engine, client: SourceClient) -> int:
+    """Replace the Bills with those sansad.in's Bills list gives now, and return how many
+    were loaded: every Bill introduced in the 18th Lok Sabha, and every Bill introduced in
+    the Rajya Sabha that either House passed on or after the 18th Lok Sabha's first
+    Sitting. A Bill the Rajya Sabha passes goes to the Lok Sabha, so that is how a Bill
+    from the Rajya Sabha is taken up by it (ADR 0001).
+
+    A Government Bill's Minister in charge is read from the back cover of its text as
+    introduced, once per text, because the list names no Minister (ADR 0007); a Private
+    Member's Bill's Member comes from the list. Each is matched to the Persons loaded
+    (Members of the 18th Lok Sabha only, for a Private Member's Bill), and each Bill's
+    Ministry to the Ministries the Offices name, so run the members and offices steps
+    first. A Ministry's name is matched exactly; a Person's by first and last names when
+    the whole name matches no one, which is reported. A name that matches no one, or more
+    than one, is reported and left unlinked (doge.bills).
+
+    The lists are read and checked in full before anything is written, so one that cannot
+    be trusted fails loudly and leaves the Bills already loaded untouched. A Bill's text
+    that cannot be fetched does not stop the rest: the Bills are loaded without its
+    Minister, and the failures are reported together at the end.
+    """
+    in_lok_sabha = client.lok_sabha_bills()
+    from_rajya_sabha = [client.rajya_sabha_bills(house, FIRST_SITTING) for house in (House.LOK_SABHA, House.RAJYA_SABHA)]
+    records = [r for r in in_lok_sabha.value if _taken_up(r, House.LOK_SABHA)]
+    records += [r for fetched in from_rajya_sabha for r in fetched.value if _taken_up(r, House.RAJYA_SABHA)]
+    merged = merge(records)
+    for doubt in merged.doubts:
+        log.warning("%s", doubt)
+    fetched_at = {
+        House.LOK_SABHA: in_lok_sabha.fetched_at,
+        House.RAJYA_SABHA: min(fetched.fetched_at for fetched in from_rajya_sabha),
+    }
+
+    with engine.connect() as connection:
+        people = connection.execute(select(person.c.id, person.c.name, person.c.mpsno)).all()
+        members = set(connection.execute(select(member.c.mpsno).where(member.c.lok_sabha == LOK_SABHA)).scalars())
+        ministries = connection.execute(select(ministry.c.id, ministry.c.name)).all()
+        back_covers: dict[str, str | None] = {
+            url: text for url, text in connection.execute(select(bill_text.c.url, bill_text.c.back_cover)).all()
+        }
+    # The names to match: the Persons', the 18th Lok Sabha's Members' among them, and the
+    # Ministries', whose ids are kept by the key their names are matched on.
+    persons = Names((row.id, row.name) for row in people)
+    members_of_this_lok_sabha = Names((row.id, row.name) for row in people if row.mpsno in members)
+    ministries_by_name: dict[str, list[int]] = {}
+    for ministry_row in ministries:
+        ministries_by_name.setdefault(ministry_key(ministry_row.name), []).append(ministry_row.id)
+
+    def find_ministry(name: str) -> Match:
+        return Match(ministries_by_name.get(ministry_key(name), []))
+
+    failures: list[SourceError] = []
+    texts = {text_as_introduced(b.record.documents) for b in merged.bills if b.record.kind is BillKind.GOVERNMENT}
+    for url in sorted(url for url in texts if url is not None and url not in back_covers):
+        try:
+            text = client.bill_text(url)
+        except SourceError as e:
+            failures.append(e)
+            continue
+        back_covers[url] = text.value
+        with engine.begin() as connection:
+            connection.execute(insert(bill_text).values(url=url, back_cover=text.value, fetched_at=text.fetched_at))
+
+    rows = []
+    unmatched_names = Unmatched("%r, in charge of %s,", "Persons", "no one", persons.names)
+    unmatched_ministries = Unmatched("Ministry %r, of %s,", "Ministries", "no Ministry")
+    for merged_bill in merged.bills:
+        record, who = merged_bill.record, describe(merged_bill.record)
+        if record.kind is BillKind.PRIVATE_MEMBER:
+            line = name = record.introduced_by
+            person_id = unmatched_names.match(name, members_of_this_lok_sabha.match, who)
+        else:
+            named = _minister_in_charge(merged_bill, back_covers)
+            line, name = (named.line, named.name) if named else (None, None)
+            person_id = unmatched_names.match(name, persons.match, who)
+        ministry_id = unmatched_ministries.match(record.ministry, find_ministry, who)
+        rows.append(
+            {
+                "slug": merged_bill.slug,
+                "house": record.house,
+                "number": record.number,
+                "year": record.year,
+                "title": record.title,
+                "kind": record.kind,
+                "category": record.category,
+                "ministry": record.ministry,
+                "ministry_id": ministry_id,
+                "in_charge": line,
+                "in_charge_person_id": person_id,
+                "introduced_date": record.introduced,
+                "passed_lok_sabha_date": record.passed_lok_sabha,
+                "passed_rajya_sabha_date": record.passed_rajya_sabha,
+                "assented_date": record.assented,
+                "act_number": record.act_number,
+                "act_year": record.act_year,
+                "status": merged_bill.status,
+                "fetched_at": fetched_at[record.house],
+            }
+        )
+    unmatched_names.report()
+    unmatched_ministries.report()
+
+    with engine.begin() as connection:
+        connection.execute(delete(bill))
+        if rows:
+            returned = connection.execute(
+                insert(bill).returning(bill.c.slug, bill.c.id, sort_by_parameter_order=True), rows
+            ).all()
+            ids = {slug: id_ for slug, id_ in returned}
+            documents = [
+                {"bill_id": ids[b.slug], "kind": kind, "url": url} for b in merged.bills for kind, url in b.record.documents
+            ]
+            if documents:
+                connection.execute(insert(bill_document), documents)
+        _record_source(connection, BILLS, in_lok_sabha.url, min(fetched_at.values()))
+    if failures:
+        raise ExceptionGroup(f"{len(failures)} Bill texts could not be fetched", failures)
+    return len(rows)
+
+
+def _taken_up(record: BillRecord, listed_for: House) -> bool:
+    """Whether an entry belongs where its list says, which the filters asked for:
+    introduced in the 18th Lok Sabha, or introduced in the Rajya Sabha and passed by a
+    House since the 18th Lok Sabha first sat. Any other is reported and left out."""
+    if record.house is not listed_for:
+        reason = f"introduced in the {record.house}"
+    elif listed_for is House.LOK_SABHA and record.introduced < FIRST_SITTING:
+        reason = f"introduced on {record.introduced}, before the {LOK_SABHA}th Lok Sabha first sat"
+    elif listed_for is House.RAJYA_SABHA and not any(
+        passed and passed >= FIRST_SITTING for passed in (record.passed_lok_sabha, record.passed_rajya_sabha)
+    ):
+        reason = f"passed by neither House since the {LOK_SABHA}th Lok Sabha first sat"
+    else:
+        return True
+    log.warning("The %s Bills list gives %s, %s; it is left out", listed_for, describe(record), reason)
+    return False
+
+
+@dataclass
+class Unmatched:
+    """Takes the one id each name matched, and reports together, with the Bills that gave
+    it, each name that matched no one or more than one, which is left unlinked, and each
+    linked by its first and last names alone."""
+
+    named: str  # with the name and the Bills
+    plural: str
+    nothing: str
+    names: Mapping[int, str] = field(default_factory=dict)  # what each id is called
+    left: dict[tuple[str, int, bool], list[str]] = field(default_factory=dict)
+    linked_loosely: dict[tuple[str, int], list[str]] = field(default_factory=dict)
+
+    def match(self, name: str | None, find: Callable[[str], Match], who: str) -> int | None:
+        """The one id the name matched, or None, with the name noted to report."""
+        if name is None:
+            return None
+        matched = find(name)
+        if len(matched.ids) == 1:
+            if matched.loosely:
+                self.linked_loosely.setdefault((name, matched.ids[0]), []).append(who)
+            return matched.ids[0]
+        self.left.setdefault((name, len(matched.ids), matched.loosely), []).append(who)
+        return None
+
+    def report(self) -> None:
+        for (name, matched, loosely), bills_named in sorted(self.left.items()):
+            how_many = f"{matched} {self.plural} loaded" if matched else f"{self.nothing} loaded"
+            how = " by first and last names" if loosely and matched else ""
+            log.warning(self.named + " matches %s%s; it is left unlinked", name, ", ".join(bills_named), how_many, how)
+        for (name, id_), bills_named in sorted(self.linked_loosely.items()):
+            log.warning(
+                self.named + " matches %s by the whole name; it is linked to %s, the only one loaded with the "
+                "same first and last names",
+                name, ", ".join(bills_named), self.nothing, self.names[id_],
+            )  # fmt: skip
+
+
+def _minister_in_charge(merged_bill: Bill, back_covers: Mapping[str, str | None]) -> InCharge | None:
+    """Who the back cover of a Government Bill's text names in charge of it, with what
+    cannot be read reported."""
+    url, who = text_as_introduced(merged_bill.record.documents), describe(merged_bill.record)
+    if url is None:
+        log.warning("%s links to no text as introduced, so its Minister in charge is not known", who)
+        return None
+    if url not in back_covers:
+        return None  # Its text could not be fetched; that is reported with the others.
+    back_cover = back_covers[url]
+    named = in_charge(back_cover) if back_cover else None
+    if named is None:
+        log.warning(
+            "%s: the back cover of its text names no Minister in charge%s; %s",
+            who, "" if back_cover else " (it has no text to read, as a scan has not)", url,
+        )  # fmt: skip
+    return named
+
+
 # Our copy of a photo is fetched again once it is this old, in case sansad.in has
 # replaced the photo at the same address.
 PHOTO_REFRESH = timedelta(days=30)
@@ -1072,6 +1274,7 @@ STEPS: dict[str, tuple[Callable[[Engine, SourceClient], int], str]] = {
     "members": (load_members, "sitting Members of the 18th Lok Sabha"),
     "offices": (load_offices, "Offices held during the 18th Lok Sabha"),
     "attendance": (load_attendance, "Attendance entries for the 18th Lok Sabha's Sittings"),
+    "bills": (load_bills, "Bills introduced in or taken up by the 18th Lok Sabha"),
     "papers": (load_papers, "day papers and uncorrected debates seen for the first time"),
     "past-papers": (load_past_papers, "day papers and uncorrected debates of past Sittings, found late"),
     "video": (load_live_video, "live video address (Sansad TV 1)"),
