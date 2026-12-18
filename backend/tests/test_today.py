@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import Engine
 
 from doge import loader
-from doge.loader import load_live_video, load_papers, load_sessions
+from doge.loader import load_live_video, load_past_papers, load_papers, load_sessions
 from doge.sansad import SavedResponse, ShapeChanged
 from tests.conftest import (
     CALENDAR,
@@ -233,8 +233,9 @@ def test_outside_any_session_names_the_next_session_once_announced(engine: Engin
 
 
 def test_the_sitting_page_lists_the_same_papers_and_debates(engine: Engine) -> None:
+    # Read that evening, as the refresh every 15 minutes would have.
     site = calendar_loaded(engine)
-    load_papers(engine, site.client(at("2026-12-02 09:00")))
+    load_papers(engine, site.client(at("2026-12-01 21:00")))
 
     sitting = site.get("/sittings/2026-12-01", LOADED)
     papers = sitting["papers"]
@@ -253,23 +254,105 @@ def test_the_sitting_page_lists_the_same_papers_and_debates(engine: Engine) -> N
     ]  # fmt: skip
     assert papers["uncorrected_full_day"] == seen(
         "https://sansad.in/getFile/dms/fetch/6661ce17-849a-4ba1-981f-e8c70917958a?source=dsp2",
-        "2026-12-02T09:00:00+05:30",
+        "2026-12-01T21:00:00+05:30",
     )
     # The page shows what Today showed for that day.
+    assert papers == site.get("/today", at("2026-12-01 21:00"))["papers"]
     assert papers["source"] == {
         "credit": CREDIT,
         "url": day_papers_url("2026-12-01"),
-        "fetched_at": "2026-12-02T09:00:00+05:30",
+        "fetched_at": "2026-12-01T21:00:00+05:30",
     }
+
+
+def test_papers_found_on_the_first_read_after_their_day_show_no_first_seen_time(engine: Engine) -> None:
+    # The first read of 30 Nov comes on 1 Dec: its papers may have been out for a day or
+    # more, so the time they were first seen says nothing about when they came out.
+    site = calendar_loaded(engine)
+    load_papers(engine, site.client(at("2026-12-01 21:00")))
+
+    # By the next morning the Secretariat has added a supplementary list for 30 Nov.
+    papers = saved_answer(day_papers_url("2026-11-30"))
+    papers.body["listOfBusinessUrls"].append(
+        {"type": "S1", "url": "https://sansad.in/getFile/dms/fetch/s1-30-nov", "date": "30/11/2026"}
+    )
+    site.transport.saved = [papers, *site.transport.saved]
+    load_papers(engine, site.client(at("2026-12-02 09:00")))
+
+    listed = site.get("/sittings/2026-11-30", LOADED)["papers"]
+    assert [(p["kind"], p["first_seen_at"]) for p in listed["papers"]] == [
+        ("list_of_business", None),
+        ("revised_list_of_business", None),
+        # It came out between two reads, so its first-seen time is shown.
+        ("supplementary_list_of_business", "2026-12-02T09:00:00+05:30"),
+        ("bulletin_1", None),
+        ("bulletin_2", None),
+    ]
+    assert {d["first_seen_at"] for d in listed["uncorrected_debates"]} == {None}
+    # 1 Dec was first read that evening, so its papers keep their time.
+    assert site.get("/sittings/2026-12-01", LOADED)["papers"]["papers"][0]["first_seen_at"] == (
+        "2026-12-01T21:00:00+05:30"
+    )
+
+
+def session_8_end_only() -> list[SavedResponse]:
+    """The calendar and Session 8's debate dates cut to Session 8's last Sitting period
+    (30 Nov to 3 Dec 2026), then Session 9: the Sittings whose papers are saved."""
+    calendar = saved(CALENDAR)
+    (lok_sabha,) = [entry for entry in calendar.body if entry["loksabha"] == 18]
+    sessions = {session["sessionNo"]: session for session in lok_sabha["sessions"]}
+    sessions[8].update(sessionPeriod=["30/11/2026 to 03/12/2026"], dates=["30/11/2026", "01/12/2026", "02/12/2026", "03/12/2026"])
+    lok_sabha["sessions"] = [sessions[8], sessions[9]]
+    debates = saved("debate-dates-session-8-2026-12-18.json")
+    debates.body[:] = ["2026-12-03", "2026-12-01", "2026-11-30"]
+    return [calendar, debates]
+
+
+def test_the_back_fill_reads_each_past_sitting_once_and_shows_no_first_seen_time(engine: Engine) -> None:
+    site = calendar_loaded(engine, *session_8_end_only())
+
+    assert load_past_papers(engine, site.client(LOADED)) == 39
+
+    papers = site.get("/sittings/2026-12-03", LOADED)["papers"]
+    assert [(p["kind"], p["first_seen_at"]) for p in papers["papers"]] == [
+        ("list_of_business", None),
+        ("bulletin_1", None),
+        ("bulletin_2", None),
+    ]
+    assert [(d["starts"], d["first_seen_at"]) for d in papers["uncorrected_debates"]] == [("16:00:00", None)]
+    assert papers["uncorrected_full_day"]["first_seen_at"] is None
+    # 30 Nov 2026 sat past midnight: its last hours come after 23:00.
+    hours = site.get("/sittings/2026-11-30", LOADED)["papers"]["uncorrected_debates"]
+    assert [d["starts"] for d in hours][-3:] == ["22:00:00", "23:00:00", "00:00:00"]
+    assert papers["source"] == {"credit": CREDIT, "url": day_papers_url("2026-12-03"), "fetched_at": "2026-12-18T09:00:00+05:30"}
+    # Each past Sitting is read once.
+    assert load_past_papers(engine, site.client(at("2026-12-19 09:00"))) == 0
+    assert site.get("/sittings/2026-12-03", LOADED)["papers"]["source"]["fetched_at"] == "2026-12-18T09:00:00+05:30"
+
+
+def test_a_past_sitting_that_cannot_be_read_does_not_hold_back_the_others(engine: Engine) -> None:
+    unavailable = SavedResponse(uncorrected_debates_url(8, "2026-12-01"), LOADED.now(), 503, body=None)
+    site = calendar_loaded(engine, unavailable, *session_8_end_only())
+
+    with pytest.raises(ExceptionGroup, match="the papers of 1 of 3 past Sittings could not be read") as failed:
+        load_past_papers(engine, site.client(LOADED))
+    assert [str(e) for e in failed.value.exceptions] == [f"HTTP 503: {uncorrected_debates_url(8, '2026-12-01')}"]
+    assert site.get("/sittings/2026-11-30", LOADED)["papers"]["source"] is not None
+    assert site.get("/sittings/2026-12-01", LOADED)["papers"]["source"] is None
+
+    # The next run reads only the day that failed.
+    site.transport.saved = site.transport.saved[1:]
+    assert load_past_papers(engine, site.client(at("2026-12-19 09:00"))) == 15
+    assert site.get("/sittings/2026-12-01", LOADED)["papers"]["source"]["fetched_at"] == "2026-12-19T09:00:00+05:30"
 
 
 def test_a_paper_keeps_its_first_seen_time_when_its_file_is_replaced_or_no_longer_listed(
     engine: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
     site = calendar_loaded(engine)
-    load_papers(engine, site.client(at("2026-12-02 09:00")))
+    load_papers(engine, site.client(at("2026-12-01 21:00")))
 
-    # That evening the revised List of Business of 1 Dec has a new file, and its
+    # The next morning the revised List of Business of 1 Dec has a new file, and its
     # supplementary list and the 11:00 hour's debate are no longer listed.
     papers = saved_answer(day_papers_url("2026-12-01"))
     papers.body["listOfBusinessUrls"][1]["url"] = "https://sansad.in/getFile/dms/fetch/revised-again"
@@ -278,28 +361,28 @@ def test_a_paper_keeps_its_first_seen_time_when_its_file_is_replaced_or_no_longe
     del debates.body[1]
     site.transport.saved = [papers, debates, *site.transport.saved]
     with caplog.at_level(logging.INFO, logger="doge.loader"):
-        load_papers(engine, site.client(at("2026-12-02 18:00")))
+        load_papers(engine, site.client(at("2026-12-02 09:00")))
 
     listed = site.get("/sittings/2026-12-01", LOADED)["papers"]
     revised = listed["papers"][1]
     assert revised == {
         "url": "https://sansad.in/getFile/dms/fetch/revised-again",
-        "first_seen_at": "2026-12-02T09:00:00+05:30",
-        "replaced_at": "2026-12-02T18:00:00+05:30",
+        "first_seen_at": "2026-12-01T21:00:00+05:30",
+        "replaced_at": "2026-12-02T09:00:00+05:30",
         "kind": "revised_list_of_business",
         "number": None,
     }
     assert [p["kind"] for p in listed["papers"]].count("supplementary_list_of_business") == 1
     assert listed["uncorrected_debates"][0]["starts"] == "11:00:00"
-    assert listed["source"]["fetched_at"] == "2026-12-02T18:00:00+05:30"
+    assert listed["source"]["fetched_at"] == "2026-12-02T09:00:00+05:30"
     assert [m for m in caplog.messages if "2026-12-01" in m] == [
         "The revised_list_of_business of 2026-12-01 was replaced: "
         "https://sansad.in/getFile/dms/fetch/49f7b698-b1fb-4fe2-ab0b-2fcd8d1f8b8f?source=dsp2 is now "
         "https://sansad.in/getFile/dms/fetch/revised-again",
         "The papers of 2026-12-01 no longer list the supplementary_list_of_business 1 first seen at "
-        "2026-12-02 09:00:00+05:30; it is kept",
+        "2026-12-01 21:00:00+05:30; it is kept",
         "The papers of 2026-12-01 no longer list the uncorrected_debate 11:00-12:00 first seen at "
-        "2026-12-02 09:00:00+05:30; it is kept",
+        "2026-12-01 21:00:00+05:30; it is kept",
     ]
 
 

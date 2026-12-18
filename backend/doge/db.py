@@ -254,6 +254,8 @@ attendance = Table(
 # ("11:00-12:00", IST) or "full_day"; it is empty for the others. `first_seen_at` is the
 # fetch that first listed the paper, and stays when the Secretariat later puts another
 # file in its place: `url` then changes, and `replaced_at` is the fetch that saw it.
+# `found_late` marks a paper found on the first read of its day, after the day (a
+# back-fill): its `first_seen_at` says nothing about when it came out, and is not shown.
 day_paper = Table(
     "day_paper",
     metadata,
@@ -263,6 +265,7 @@ day_paper = Table(
     Column("url", Text, nullable=False),
     Column("first_seen_at", DateTime(timezone=True), nullable=False),
     Column("replaced_at", DateTime(timezone=True)),
+    Column("found_late", Boolean, nullable=False, server_default="false"),
     CheckConstraint(
         "kind IN ('list_of_business', 'revised_list_of_business', 'supplementary_list_of_business', "
         "'bulletin_1', 'bulletin_2', 'uncorrected_debate')",

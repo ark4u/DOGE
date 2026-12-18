@@ -826,11 +826,12 @@ def load_papers(engine: Engine, client: SourceClient) -> int:
     PAPERS_LOOK_BACK before today. Each one's calendar of papers is read, and each one's
     list of uncorrected debates once the day has come. Run the sessions step first.
 
-    A paper keeps the time it was first seen. When the Secretariat puts another file in
-    its place, its address is updated and the replacement noted. A paper an answer no
-    longer lists is reported and kept, never removed: a paper once published stays on
-    the record. Every answer is read and checked before anything is written, so one that
-    cannot be trusted fails loudly and leaves the papers already loaded untouched.
+    A paper keeps the time it was first seen, unless it was found late (`_store_papers`).
+    When the Secretariat puts another file in its place, its address is updated and the
+    replacement noted. A paper an answer no longer lists is reported and kept, never
+    removed: a paper once published stays on the record. Every answer is read and
+    checked before anything is written, so one that cannot be trusted fails loudly and
+    leaves the papers already loaded untouched.
     """
     day = today_in_india(client.clock)
     with engine.connect() as connection:
@@ -850,35 +851,96 @@ def load_papers(engine: Engine, client: SourceClient) -> int:
             for d in recent
         ),
     ]
-
-    seen = 0
     with engine.begin() as connection:
-        known = {
-            (row.date, row.kind, row.part): row
-            for row in connection.execute(select(day_paper).where(day_paper.c.date.in_(watched)))
-        }
-        for answer in answers:
-            fetched = answer.fetched
-            listed = {(answer.day, paper.kind, paper.part): paper for paper in fetched.value}
-            seen += len(listed.keys() - known.keys())
-            _report_paper_changes(
-                answer.day, listed, [row for (d, kind, _), row in known.items() if d == answer.day and kind in answer.kinds]
+        return _store_papers(connection, answers)
+
+
+def load_past_papers(engine: Engine, client: SourceClient) -> int:
+    """Back-fill the papers of each Sitting before the papers step's PAPERS_LOOK_BACK
+    whose calendar of papers or list of uncorrected debates was never read, and return
+    how many papers were found. Each such day is read once: after that it is read again
+    by neither step. Its papers are all found late, so none shows a first-seen time.
+    Run the sessions step first.
+
+    Each day is stored on its own, so a day that cannot be read does not hold back the
+    others: it is left unread, to be tried on the next run, and every such failure is
+    raised together at the end.
+    """
+    day = today_in_india(client.clock)
+    with engine.connect() as connection:
+        sittings = read_calendar(connection).sittings
+        read = set(connection.execute(select(record_source.c.record_type)).scalars())
+    past = sorted(d for d in sittings if d < day - PAPERS_LOOK_BACK)
+    found = 0
+    failures: list[SourceError] = []
+    for d in past:
+        try:
+            answers = []
+            if day_papers_source(d) not in read:
+                answers.append(_Papers(d, day_papers_source(d), CALENDAR_PAPERS, client.day_papers(d)))
+            if uncorrected_debates_source(d) not in read:
+                answers.append(
+                    _Papers(d, uncorrected_debates_source(d), UNCORRECTED_DEBATES, client.uncorrected_debates(sittings[d], d))
+                )
+        except SourceError as e:
+            failures.append(e)
+            continue
+        if answers:
+            with engine.begin() as connection:
+                found += _store_papers(connection, answers)
+    if failures:
+        raise ExceptionGroup(f"the papers of {len(failures)} of {len(past)} past Sittings could not be read", failures)
+    return found
+
+
+def _store_papers(connection: Connection, answers: Sequence[_Papers]) -> int:
+    """Stores the papers the answers list, each kept from the first time it was seen, and
+    records each answer as its source. Returns how many papers were seen for the first time.
+
+    A paper found on the first read of its day, when that read came after the day, is
+    found late: it may have been out for days or years, so the time it was first seen says
+    nothing about when it came out, and is not shown."""
+    days = sorted({answer.day for answer in answers})
+    known = {
+        (row.date, row.kind, row.part): row
+        for row in connection.execute(select(day_paper).where(day_paper.c.date.in_(days)))
+    }
+    read_before = set(
+        connection.execute(
+            select(record_source.c.record_type).where(record_source.c.record_type.in_([a.source for a in answers]))
+        ).scalars()
+    )
+    seen = 0
+    for answer in answers:
+        fetched = answer.fetched
+        listed = {(answer.day, paper.kind, paper.part): paper for paper in fetched.value}
+        seen += len(listed.keys() - known.keys())
+        _report_paper_changes(
+            answer.day, listed, [row for (d, kind, _), row in known.items() if d == answer.day and kind in answer.kinds]
+        )
+        late = answer.source not in read_before and fetched.fetched_at.astimezone(IST).date() > answer.day
+        if listed:
+            statement = upsert(day_paper).values(
+                [
+                    {
+                        "date": answer.day,
+                        "kind": p.kind,
+                        "part": p.part,
+                        "url": p.url,
+                        "first_seen_at": fetched.fetched_at,
+                        "found_late": late,
+                    }
+                    for p in listed.values()
+                ]
             )
-            if listed:
-                statement = upsert(day_paper).values(
-                    [
-                        {"date": answer.day, "kind": p.kind, "part": p.part, "url": p.url, "first_seen_at": fetched.fetched_at}
-                        for p in listed.values()
-                    ]
+            connection.execute(
+                statement.on_conflict_do_update(
+                    index_elements=["date", "kind", "part"],
+                    set_={"url": statement.excluded.url, "replaced_at": statement.excluded.first_seen_at},
+                    where=day_paper.c.url != statement.excluded.url,
                 )
-                connection.execute(
-                    statement.on_conflict_do_update(
-                        index_elements=["date", "kind", "part"],
-                        set_={"url": statement.excluded.url, "replaced_at": statement.excluded.first_seen_at},
-                        where=day_paper.c.url != statement.excluded.url,
-                    )
-                )
-            _record_source(connection, answer.source, fetched.url, fetched.fetched_at)
+            )
+        _record_source(connection, answer.source, fetched.url, fetched.fetched_at)
     return seen
 
 
@@ -889,7 +951,7 @@ UNCORRECTED_DEBATES = frozenset({PaperKind.UNCORRECTED_DEBATE})
 
 @dataclass(frozen=True)
 class _Papers:
-    """One answer the papers step read: the day it is for, its record_source row, and the
+    """One answer a papers step read: the day it is for, its record_source row, and the
     kinds of paper it lists."""
 
     day: date
@@ -1011,6 +1073,7 @@ STEPS: dict[str, tuple[Callable[[Engine, SourceClient], int], str]] = {
     "offices": (load_offices, "Offices held during the 18th Lok Sabha"),
     "attendance": (load_attendance, "Attendance entries for the 18th Lok Sabha's Sittings"),
     "papers": (load_papers, "day papers and uncorrected debates seen for the first time"),
+    "past-papers": (load_past_papers, "day papers and uncorrected debates of past Sittings, found late"),
     "video": (load_live_video, "live video address (Sansad TV 1)"),
     "photos": (load_photos, "new official photos"),
 }

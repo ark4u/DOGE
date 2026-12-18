@@ -23,6 +23,7 @@ def upgrade() -> None:
         sa.Column("url", sa.Text, nullable=False),
         sa.Column("first_seen_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("replaced_at", sa.DateTime(timezone=True)),
+        sa.Column("found_late", sa.Boolean, nullable=False, server_default=sa.false()),
         sa.CheckConstraint(
             "kind IN ('list_of_business', 'revised_list_of_business', 'supplementary_list_of_business', "
             "'bulletin_1', 'bulletin_2', 'uncorrected_debate')",

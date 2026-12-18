@@ -97,7 +97,7 @@ The Lok Sabha Secretariat's transcript of what is said at each Sitting, released
 The floor version of one hour of a Sitting's Debates, published as a PDF hour by hour during the day, and later one for the full day; Members' corrections come only in the final Debates.
 
 **Day paper**:
-One of a Sitting day's official papers, linked and never copied (ADR 0004): its List of Business (with any revised and supplementary lists), its Bulletins Part I and II, and its uncorrected debates. Each is shown with the time it was first seen, which is when it was found published, not when it was written.
+One of a Sitting day's official papers, linked and never copied (ADR 0004): its List of Business (with any revised and supplementary lists), its Bulletins Part I and II, and its uncorrected debates. Each is shown with the time it was first seen, which is when it was found published, not when it was written; one found only after its day, such as on a back-fill, shows no such time.
 _Avoid_: document (for these papers)
 
 **Debate participation**:

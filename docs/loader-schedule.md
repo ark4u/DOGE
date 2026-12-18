@@ -4,7 +4,7 @@ The loader (`python -m doge.loader`, in the API's image) keeps the database curr
 
 | When | Command | What it does |
 |---|---|---|
-| Once a day | `python -m doge.loader` | The full refresh: every step, in order (sessions, members, offices, attendance, papers, video, photos). |
+| Once a day | `python -m doge.loader` | The full refresh: every step, in order (sessions, members, offices, attendance, papers, past-papers, video, photos). |
 | Every 15 minutes | `python -m doge.loader --sitting-days-only papers` | On a Sitting day, by the calendar the last full refresh loaded, reads the day's papers and uncorrected debates. On any other day it loads nothing and exits. |
 
 As a crontab, with the scheduler's time zone set to IST:
@@ -27,6 +27,12 @@ The papers step reads, for each of these days, the calendar of papers (`api_ls/p
 - the Sitting days of the past week (`PAPERS_LOOK_BACK`), since a Sitting's Bulletin Part I and its full day's uncorrected debate can appear days after it.
 
 On a Sitting day in the middle of a Session that is about 11 requests, 2 seconds apart; on other days, fewer.
+
+## The back-fill
+
+The past-papers step, in the daily refresh, reads each older Sitting whose papers were never read: the Sittings from before the first run. Each is read once, so the first run reads them all (about 320 requests, 2 seconds apart: some 11 minutes), and later runs read none. A day that fails is tried again the next day.
+
+A paper found on the first read of its day, after the day, is *found late*: it may have been out for days or years, so its first-seen time is not shown. That is every back-filled paper, and the papers of the look-back week on the very first run.
 
 ## To revisit
 

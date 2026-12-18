@@ -56,6 +56,7 @@ from doge.sansad import (
     House,
     PaperKind,
     debate_hour,
+    in_sitting_order,
     profile_url,
 )
 from doge.search import Searchable, search
@@ -159,7 +160,9 @@ class Published(BaseModel):
     first saw it listed, and when it last saw another file put in its place."""
 
     url: str
-    first_seen_at: dt.datetime
+    # None for a paper found late, on the first read of its day after the day (a
+    # back-fill): when it came out is not known.
+    first_seen_at: dt.datetime | None
     replaced_at: dt.datetime | None
 
 
@@ -940,10 +943,13 @@ def _day_papers(connection: Connection, day: dt.date) -> DayPapers:
         (row for row in rows if row.kind != PaperKind.UNCORRECTED_DEBATE),
         key=lambda row: (PAPER_ORDER.index(PaperKind(row.kind)), int(row.part or 0)),
     )
-    debates = sorted((row for row in rows if row.kind == PaperKind.UNCORRECTED_DEBATE), key=lambda row: row.part)
+    debates = [row for row in rows if row.kind == PaperKind.UNCORRECTED_DEBATE]
     full_day = next((row for row in debates if row.part == FULL_DAY), None)
     debates_fetched = _source(connection, uncorrected_debates_source(day))
-    hours = [(row, debate_hour(row.part)) for row in debates if row.part != FULL_DAY]
+    hours = [
+        (row, debate_hour(row.part))
+        for row in sorted((row for row in debates if row.part != FULL_DAY), key=lambda row: in_sitting_order(row.part))
+    ]
     return DayPapers(
         date=day,
         papers=[
@@ -963,7 +969,7 @@ def _day_papers(connection: Connection, day: dt.date) -> DayPapers:
 def _published(row: Any) -> dict[str, Any]:
     return {
         "url": row.url,
-        "first_seen_at": row.first_seen_at.astimezone(IST),
+        "first_seen_at": None if row.found_late else row.first_seen_at.astimezone(IST),
         "replaced_at": row.replaced_at.astimezone(IST) if row.replaced_at else None,
     }
 

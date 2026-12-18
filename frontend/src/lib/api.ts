@@ -3,9 +3,10 @@ import { connection } from "next/server";
 
 export type Source = { credit: string; url: string; fetched_at: string };
 
-// A file the Secretariat published, linked rather than copied: when it was first seen listed,
-// and when another file was last seen in its place.
-export type Published = { url: string; first_seen_at: string; replaced_at: string | null };
+// A file the Secretariat published, linked rather than copied: when it was first seen listed
+// (null when it was found late, on the first read of its day after the day), and when
+// another file was last seen in its place.
+export type Published = { url: string; first_seen_at: string | null; replaced_at: string | null };
 export type PaperKind =
   | "list_of_business"
   | "revised_list_of_business"

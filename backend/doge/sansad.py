@@ -885,6 +885,18 @@ def debate_hour(part: str) -> tuple[clock_time, clock_time]:
     return clock_time.fromisoformat(starts), clock_time.fromisoformat(ends)
 
 
+# A Sitting can run past midnight (30 Nov 2026 sat until 01:00): an hour that starts
+# before this time is in the night after the Sitting's day.
+NIGHT_ENDS = clock_time(6)
+
+
+def in_sitting_order(part: str) -> tuple[bool, clock_time]:
+    """The sort key that puts a Sitting's hours in the order they came: "00:00-01:00"
+    after "23:00-00:00"."""
+    starts, _ = debate_hour(part)
+    return starts < NIGHT_ENDS, starts
+
+
 def _unique(url: str, papers: list[DayPaper]) -> list[DayPaper]:
     """The papers, each once: a paper listed twice must be listed the same way."""
     found: dict[tuple[PaperKind, str], DayPaper] = {}

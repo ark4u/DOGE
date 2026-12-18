@@ -16,10 +16,24 @@ function paperName(kind: PaperKind, number: number | null): string {
 
 function seenAt(file: Published): string {
   const m = getMessages();
-  const time = formatIstTime(file.first_seen_at);
-  return file.replaced_at
-    ? format(m.papers.replaced, { time, replaced: formatIstTime(file.replaced_at) })
-    : format(m.papers.firstSeen, { time });
+  const seen = file.first_seen_at
+    ? format(m.papers.firstSeen, { time: formatIstTime(file.first_seen_at) })
+    : m.papers.foundLate;
+  return file.replaced_at ? format(m.papers.replaced, { seen, replaced: formatIstTime(file.replaced_at) }) : seen;
+}
+
+/** A debate's small line: when it was first seen, short, or that it was found late. */
+function seenShort(file: Published, isoDate: string): string {
+  const m = getMessages();
+  return file.first_seen_at
+    ? format(m.papers.seen, { time: formatIstClock(file.first_seen_at, isoDate) })
+    : m.papers.seenLate;
+}
+
+/** Hours in the order a Sitting runs them: one that starts before 06:00 is in the night after its day. */
+function inSittingOrder(a: string, b: string): number {
+  const key = (start: string) => `${start < "06:00" ? 1 : 0}${start}`;
+  return key(a).localeCompare(key(b));
 }
 
 /** "11:00" → "12:00" */
@@ -67,7 +81,7 @@ export function PaperButtons({ papers, waiting, label }: { papers: DayPapers; wa
 export function DebateHours({ papers, usualHours, label }: { papers: DayPapers; usualHours: boolean; label: string }) {
   const m = getMessages();
   const published = new Map(papers.uncorrected_debates.map((debate) => [debate.starts.slice(0, 5), debate]));
-  const starts = [...new Set([...(usualHours ? USUAL_HOURS : []), ...published.keys()])].sort();
+  const starts = [...new Set([...(usualHours ? USUAL_HOURS : []), ...published.keys()])].sort(inSittingOrder);
   const fullDay = papers.uncorrected_full_day;
   return (
     <ul className="chips" aria-label={label}>
@@ -77,7 +91,7 @@ export function DebateHours({ papers, usualHours, label }: { papers: DayPapers; 
           <li key={start}>
             <a className="chip" href={debate.url}>
               {format(m.papers.hour, { starts: start, ends: debate.ends.slice(0, 5) })} ↗
-              <small>{format(m.papers.seen, { time: formatIstClock(debate.first_seen_at, papers.date) })}</small>
+              <small>{seenShort(debate, papers.date)}</small>
             </a>
           </li>
         ) : (
@@ -89,8 +103,7 @@ export function DebateHours({ papers, usualHours, label }: { papers: DayPapers; 
       {fullDay && (
         <li>
           <a className="chip" href={fullDay.url}>
-            {m.papers.fullDay} ↗
-            <small>{format(m.papers.seen, { time: formatIstClock(fullDay.first_seen_at, papers.date) })}</small>
+            {m.papers.fullDay} ↗<small>{seenShort(fullDay, papers.date)}</small>
           </a>
         </li>
       )}

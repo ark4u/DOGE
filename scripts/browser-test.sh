@@ -50,8 +50,8 @@ for state in "${states[@]}"; do tags+=("${state%% *}"); done
 compose up --detach --build --wait
 load_at "$DOGE_FIXED_NOW" sessions members offices attendance video "${replays[@]}"
 # The day papers each state's day would have seen, read at that day's time; and, for the
-# Sitting page's test, those of 1 Dec 2026, read the next morning.
-for now in "$DOGE_FIXED_NOW" 2026-12-02T09:00:00+05:30; do
+# Sitting pages' test, those of 1 Dec 2026 read that evening, which first reads 30 Nov.
+for now in "$DOGE_FIXED_NOW" 2026-12-01T21:00:00+05:30; do
   load_at "$now" papers --replay /fixtures/day-papers-2026-12-19.json
 done
 for state in "${states[@]}"; do

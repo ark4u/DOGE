@@ -236,7 +236,7 @@
       "bulletin_2": "Bulletin Part II"
     },
     "firstSeen": "First seen {time}",
-    "replaced": "First seen {time}; replaced by a new file {replaced}",
+    "replaced": "{seen}; replaced by a new file {replaced}",
     "waiting": "Not published yet, as of {time}",
     "hour": "{starts}–{ends}",
     "hourWaiting": "{starts}–{ends}, not yet",
@@ -247,6 +247,8 @@
     "calendar": "calendar",
     "noDebates": "No uncorrected debate of it is published yet, as of {time}.",
     "debatesNotChecked": "Its uncorrected debates have not been checked yet.",
-    "seen": "seen {time}"
+    "seen": "seen {time}",
+    "foundLate": "Found after the day, so when it came out is not known",
+    "seenLate": "found later"
   }
 }
