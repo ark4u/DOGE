@@ -435,3 +435,47 @@ main {
 .offices .lead {
   font-weight: 600;
 }
+
+/* A figure of a Member's Record, and a Sitting's Attendance: the figure in a line of its
+   own, then its context, its "data up to" date and its source. */
+.figure p {
+  margin: 8px 0 0;
+  font-size: 15px;
+}
+
+.figure .headline {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.figure .headline .note {
+  display: block;
+  margin: 2px 0 0;
+  font-weight: 400;
+}
+
+.data-up-to {
+  margin: 10px 0 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* One code's Members in a Sitting's register, folded until opened. */
+.register {
+  margin-top: 10px;
+}
+
+.register summary {
+  cursor: pointer;
+  font-size: 15px;
+}
+
+.register .code {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.tenures .lead.vacant {
+  font-weight: 600;
+}

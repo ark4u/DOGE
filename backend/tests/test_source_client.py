@@ -38,7 +38,7 @@ def test_requests_go_one_at_a_time_with_a_wait_between_and_every_answer_is_archi
         recorder, recorder, at("2026-12-18 10:17"), sleep=lambda seconds: recorder.events.append(f"wait {seconds}s")
     )
 
-    client.sitting_members()
+    client.members()
     client.vacant_constituencies()
     client.photo(photo.url)
     with pytest.raises(FetchFailed, match="HTTP 404"):
@@ -51,7 +51,7 @@ def test_requests_go_one_at_a_time_with_a_wait_between_and_every_answer_is_archi
         "wait 2.0s", "request", "archive 404",
     ]  # fmt: skip
     assert [(response.url, fetched_at.isoformat()) for response, fetched_at in recorder.archived] == [
-        ("https://sansad.in/api_ls/member?loksabha=18&size=600&page=1&locale=en&sitting=1", "2026-12-18T10:17:00+05:30"),
+        ("https://sansad.in/api_ls/member?loksabha=18&size=600&page=1&locale=en", "2026-12-18T10:17:00+05:30"),
         ("https://sansad.in/api_ls/member/vacantConstituency?loksabha=18&locale=en", "2026-12-18T10:17:00+05:30"),
         (photo.url, "2026-12-18T10:17:00+05:30"),
         ("https://sansad.in/getFile/dms/fetch/missing", "2026-12-18T10:17:00+05:30"),

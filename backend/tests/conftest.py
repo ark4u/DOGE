@@ -20,7 +20,7 @@ from testcontainers.community.postgres import PostgresContainer
 from doge.api import create_app
 from doge.archive import RawArchive
 from doge.clock import IST, FixedClock
-from doge.loader import load_members
+from doge.loader import load_attendance, load_members, load_offices, load_sessions
 from doge.migrate import upgrade
 from doge.sansad import ReplayTransport, SavedResponse, SourceClient
 
@@ -35,6 +35,8 @@ COUNCIL = "council-of-ministers-2026-12-18.json"
 # Every Person's position history the offices step reads, in one file.
 POSITIONS = "positions-held-2026-12-18.json"
 OFFICE_PAGES = ("speaker-2026-12-18.json", "deputy-speaker-2026-12-18.json", "leader-of-opposition-2026-12-18.json")
+# Every Sitting's attendance list, one answer per line, in date order.
+ATTENDANCE = "attendance-2026-12-18.json"
 
 
 def debate_dates_url(session: int) -> str:
@@ -77,19 +79,30 @@ def saved_sessions() -> list[SavedResponse]:
     return [saved(CALENDAR), *(saved(f"debate-dates-session-{n}-2026-12-18.json") for n in range(1, 10))]
 
 
+def saved_attendance() -> list[SavedResponse]:
+    """Fresh copies of every Sitting's saved attendance list."""
+    return SavedResponse.from_file(FIXTURES / ATTENDANCE)
+
+
 @pytest.fixture(scope="session")
 def database_url() -> Iterator[str]:
     with PostgresContainer("postgres:16-alpine", driver="psycopg") as postgres:
         yield postgres.get_connection_url()
 
 
-@pytest.fixture
-def engine(database_url: str) -> Iterator[Engine]:
-    """An empty database at the latest migration, for each test."""
+def empty_database(database_url: str) -> Engine:
+    """The database emptied and brought to the latest migration."""
     engine = create_engine(database_url)
     with engine.begin() as connection:
         connection.exec_driver_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
     upgrade(database_url)
+    return engine
+
+
+@pytest.fixture
+def engine(database_url: str) -> Iterator[Engine]:
+    """An empty database at the latest migration, for each test."""
+    engine = empty_database(database_url)
     yield engine
     engine.dispose()
 
@@ -124,3 +137,21 @@ def loaded(engine: Engine) -> Site:
 def names(found: dict[str, Any]) -> list[str]:
     """The Members' names in a search's results."""
     return [c["member"]["name"] for c in found["results"]]
+
+
+def recorded(engine: Engine, *edited: SavedResponse) -> Site:
+    """Every saved answer loaded at FETCHED, step by step as the loader runs them: the
+    calendar and debate dates, the Member lists, the Offices and every Sitting's
+    attendance list. Edited copies of saved answers go in front, so they answer instead."""
+    site = Site(
+        engine,
+        *edited,
+        *saved_sessions(),
+        saved(MEMBERS),
+        saved(VACANT),
+        *saved_offices(),
+        *saved_attendance(),
+    )
+    for load in (load_sessions, load_members, load_offices, load_attendance):
+        load(engine, site.client(FETCHED))
+    return site

@@ -14,20 +14,34 @@ export function ConstituencyList({ constituencies, lead }: Props) {
   return (
     <ul className="list constituencies">
       {constituencies.map((c) => {
-        const key = `${c.state_slug}/${c.name}`;
+        const key = c.slug;
+        const page = `/constituencies/${c.slug}`;
         if (!c.member) {
           return (
             <li key={key}>
-              <span className="lead">{lead === "member" ? `${c.name}, ${c.state}` : c.name}</span>
+              <Link className="lead" href={page}>
+                {lead === "member" ? `${c.name}, ${c.state}` : c.name}
+              </Link>
               <small className="vacant">{m.constituency.vacant}</small>
             </li>
           );
         }
         const name = <Link href={`/members/${c.member.slug}`}>{c.member.name}</Link>;
-        const mpFor = format(m.constituency.mpFor, { constituency: c.name, state: c.state });
+        const mpFor = (
+          <Formatted
+            message={m.constituency.mpFor}
+            values={{ constituency: <Link href={page}>{c.name}</Link>, state: c.state }}
+          />
+        );
         return (
           <li key={key}>
-            <span className="lead">{lead === "member" ? name : c.name}</span>
+            <span className="lead">
+              {lead === "member" ? (
+                name
+              ) : (
+                <Link href={page}>{c.name}</Link>
+              )}
+            </span>
             <small>
               <Formatted
                 message={m.constituency.withParty}

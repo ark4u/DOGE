@@ -15,10 +15,15 @@ export function officeTitle(office: Pick<Office, "kind" | "level">): string {
   return m.office.kinds[office.kind];
 }
 
-/** "Since 9 Jun 2024", or "9 Jun 2024 – 30 Apr 2025" once it is over. */
-export function officePeriod(office: Pick<Office, "first_date" | "last_date">): string {
+/** "Since 9 Jun 2024", or "9 Jun 2024 – 30 Apr 2025" once it is over, or "From 9 Jun 2024;
+ * end date not published" when it is over but no last day is published. */
+export function officePeriod(
+  office: Pick<Office, "first_date" | "last_date"> & Partial<Pick<Office, "end_not_published">>,
+): string {
+  const first = formatShortDate(office.first_date);
+  if (office.end_not_published) return format(m.office.endNotPublished, { date: first });
   return office.last_date === null
-    ? format(m.office.since, { date: formatShortDate(office.first_date) })
+    ? format(m.office.since, { date: first })
     : formatRange(office.first_date, office.last_date);
 }
 

@@ -19,7 +19,7 @@ The geographic area that elects one Member to the Lok Sabha.
 _Avoid_: seat (as a concept of its own)
 
 **Vacancy**:
-A period when a Constituency has no Member: from the seat falling vacant until the next Member takes the oath.
+A period when a Constituency has no Member: from the seat falling vacant until the next Member's first Sitting.
 
 ### People
 
@@ -30,6 +30,9 @@ _Avoid_: politician, leader
 **Member**:
 One Person holding one Constituency in the Lok Sabha, from taking the oath until the seat falls vacant. "MP" is fine in on-screen text.
 _Avoid_: representative, legislator
+
+**Time in the House**:
+A Member's period in the Lok Sabha as the official attendance lists give it: from their first to their last Sitting in them. A Member's figures are measured over it.
 
 **Party**:
 The political party a Member belongs to on a given date, or Independent; it can change during a Member's time in the House.
