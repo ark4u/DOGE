@@ -249,6 +249,7 @@
     "debatesNotChecked": "Its uncorrected debates have not been checked yet.",
     "seen": "seen {time}",
     "foundLate": "Found after the day, so when it came out is not known",
-    "seenLate": "found later"
+    "seenLate": "found later",
+    "anotherFile": "{name}, file {number}"
   }
 }

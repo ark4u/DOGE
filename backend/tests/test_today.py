@@ -386,6 +386,28 @@ def test_a_paper_keeps_its_first_seen_time_when_its_file_is_replaced_or_no_longe
     ]
 
 
+def test_a_second_file_listed_as_the_list_of_business_is_kept_and_numbered(engine: Engine) -> None:
+    # 25 Mar 2025 lists two different files as its List of Business; a file listed twice
+    # is one paper.
+    site = calendar_loaded(engine)
+    papers = saved_answer(day_papers_url("2026-12-01"))
+    lists = papers.body["listOfBusinessUrls"]
+    lists[1:1] = [
+        {"type": "N", "url": "https://sansad.in/getFile/dms/fetch/second-list", "date": "01/12/2026"},
+        dict(lists[0]),
+    ]
+    site.transport.saved = [papers, *site.transport.saved]
+    load_papers(engine, site.client(at("2026-12-01 21:00")))
+
+    listed = site.get("/sittings/2026-12-01", LOADED)["papers"]["papers"]
+    assert [(p["kind"], p["number"]) for p in listed][:3] == [
+        ("list_of_business", None),
+        ("list_of_business", 2),
+        ("revised_list_of_business", None),
+    ]
+    assert listed[1]["url"] == "https://sansad.in/getFile/dms/fetch/second-list"
+
+
 @pytest.mark.parametrize(
     ("edit", "reason"),
     [

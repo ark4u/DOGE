@@ -250,8 +250,9 @@ attendance = Table(
 
 # One of a Sitting day's official papers (doge.sansad.PaperKind), as a link to the
 # Secretariat's PDF: never a copy of it (ADR 0004). `part` tells apart papers of one kind
-# on one day: a supplementary List of Business's number, an uncorrected debate's hour
-# ("11:00-12:00", IST) or "full_day"; it is empty for the others. `first_seen_at` is the
+# on one day: a supplementary List of Business's number; the place of a second or later
+# file listed as the day's List of Business or revised list ("2"); an uncorrected debate's
+# hour ("11:00-12:00", IST) or "full_day"; it is empty for the others. `first_seen_at` is the
 # fetch that first listed the paper, and stays when the Secretariat later puts another
 # file in its place: `url` then changes, and `replaced_at` is the fetch that saw it.
 # `found_late` marks a paper found on the first read of its day, after the day (a

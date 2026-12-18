@@ -168,7 +168,8 @@ class Published(BaseModel):
 
 class Paper(Published):
     kind: PaperKind
-    # A supplementary List of Business's number; None for the other papers.
+    # A supplementary List of Business's number; for a second or later file listed as the
+    # day's List of Business or revised list, its place (2, 3, ...); else None.
     number: int | None
 
 

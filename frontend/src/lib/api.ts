@@ -13,7 +13,8 @@ export type PaperKind =
   | "supplementary_list_of_business"
   | "bulletin_1"
   | "bulletin_2";
-// `number` is a supplementary List of Business's number.
+// `number` is a supplementary List of Business's number, or the place of a second or later
+// file listed as the day's List of Business or revised list.
 export type Paper = Published & { kind: PaperKind; number: number | null };
 // An hour's uncorrected debate, by the hour it covers ("11:00:00" to "12:00:00", IST).
 export type DebateHour = Published & { starts: string; ends: string };

@@ -10,8 +10,14 @@ import { SourceNote } from "./SourceNote";
 // them before their uncorrected debates are out.
 const USUAL_HOURS = ["11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00"];
 
+/** A paper's name: a supplementary list by its number, and a second or later file listed
+ * as the day's List of Business or revised list by its place. */
 function paperName(kind: PaperKind, number: number | null): string {
-  return format(getMessages().papers.kinds[kind], { number: number ?? "" });
+  const m = getMessages();
+  const name = format(m.papers.kinds[kind], { number: number ?? "" });
+  return number !== null && kind !== "supplementary_list_of_business"
+    ? format(m.papers.anotherFile, { name, number })
+    : name;
 }
 
 function seenAt(file: Published): string {

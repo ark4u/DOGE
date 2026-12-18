@@ -307,8 +307,9 @@ FULL_DAY = "full_day"
 @dataclass(frozen=True)
 class DayPaper:
     """One of a day's papers: its kind, which one of that kind (`part`: a supplementary
-    List of Business's number, an uncorrected debate's hour written "11:00-12:00" or
-    FULL_DAY, else empty), and the address of the PDF."""
+    List of Business's number; a second or later file listed as the day's List of Business
+    or revised list, numbered by its place; an uncorrected debate's hour written
+    "11:00-12:00" or FULL_DAY; else empty), and the address of the PDF."""
 
     kind: PaperKind
     part: str
@@ -806,7 +807,7 @@ def _parse_day_papers(url: str, data: Any, day: date) -> list[DayPaper]:
             pass
         case _:
             raise ShapeChanged(url, f"expected listOfBusinessUrls, bulletin1Url and bulletin2Url: {_brief(data)}")
-    papers = []
+    papers: list[DayPaper] = []
     for entry in lists or []:
         match entry:
             case {"type": str(code), "url": str() | None as link}:
@@ -822,8 +823,18 @@ def _parse_day_papers(url: str, data: Any, day: date) -> list[DayPaper]:
             kind, part = PaperKind.SUPPLEMENTARY_LIST_OF_BUSINESS, supplementary.group(1)
         else:
             raise ShapeChanged(url, f"a List of Business has a type the loader does not know: {code!r}")
-        if link and link.strip():
-            papers.append(_day_paper(url, day, kind, part, link, entry.get("date")))
+        if not (link and link.strip()):
+            continue
+        paper = _day_paper(url, day, kind, part, link, entry.get("date"))
+        # A day can list more than one file as its List of Business or its revised list
+        # (25 Mar 2025 lists two): each after the first is numbered by its place, "2", "3".
+        if kind in (PaperKind.LIST_OF_BUSINESS, PaperKind.REVISED_LIST_OF_BUSINESS):
+            same = [p for p in papers if p.kind is kind]
+            if any(p.url == paper.url for p in same):
+                continue
+            if same:
+                paper = DayPaper(kind, str(len(same) + 1), paper.url)
+        papers.append(paper)
     for kind, entry in ((PaperKind.BULLETIN_1, bulletin_1), (PaperKind.BULLETIN_2, bulletin_2)):
         link = entry.get("url") if entry is not None else None
         if link is not None and not isinstance(link, str):
