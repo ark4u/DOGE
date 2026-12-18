@@ -1,0 +1,55 @@
+# DOGE's stack: Postgres 16, the read API and the web app (ADR 0005).
+# `docker compose up --build`, then load data with
+# `docker compose run --rm api python -m doge.loader`.
+name: doge
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: doge
+      POSTGRES_USER: doge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-doge}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U doge -d doge"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://doge:${POSTGRES_PASSWORD:-doge}@db:5432/doge
+      # Set only by the browser test, to stop the clock; empty means the real time.
+      DOGE_FIXED_NOW: ${DOGE_FIXED_NOW:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  web:
+    build: ./frontend
+    environment:
+      API_URL: http://api:8000
+      SITE_URL: ${SITE_URL:-http://localhost:3000}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  pgdata:

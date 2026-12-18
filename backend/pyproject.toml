@@ -1,0 +1,32 @@
+[project]
+name = "doge-backend"
+version = "0.1.0"
+description = "DOGE's loader and read API: a neutral, sourced record of the 18th Lok Sabha"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "alembic>=1.20.1",
+    "fastapi>=0.168.3",
+    "httpx2>=2.18.1",
+    "psycopg[binary]>=3.3.10",
+    "sqlalchemy>=2.1.10",
+    "uvicorn>=0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "testcontainers[postgres]>=4.15.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.mypy]
+strict = true
+files = ["doge", "tests", "migrations"]
