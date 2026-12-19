@@ -26,3 +26,9 @@ synopsis,2026-12-03,2026-12-03,2026-12-18T09:15:15+05:30,https://sansad.in/api_l
 synopsis,2026-12-01,2026-12-01,2026-12-18T09:15:15+05:30,https://sansad.in/api_ls/ppHome/DailyCalendar?month=12&year=2026&day=1&locale=en
 papers_to_be_laid,2026-12-03,2026-12-03,2026-12-18T09:15:15+05:30,https://sansad.in/api_ls/ppHome/DailyCalendar?month=12&year=2026&day=3&locale=en
 papers_to_be_laid,2026-12-01,2026-12-01,2026-12-18T09:15:15+05:30,https://sansad.in/api_ls/ppHome/DailyCalendar?month=12&year=2026&day=1&locale=en
+list_of_business,2026-12-21,2026-12-21,2026-12-20T02:42:21+05:30,https://sansad.in/getFile/dms/fetch/20a5bf58-723b-4868-98ee-7d50b2d179c3?source=dsp2
+papers_to_be_laid,2026-12-21,2026-12-21,2026-12-20T02:42:21+05:30,https://sansad.in/getFile/dms/fetch/21469308-d62d-4cbf-8bff-ab489570f03e?source=dsp2
+list_of_business,2026-12-22,2026-12-22,2026-12-20T02:42:21+05:30,https://sansad.in/api_ls/ppHome/DailyCalendar?month=12&year=2026&day=22&locale=en
+bulletin_2,2026-12-19,2026-12-19,2026-12-20T02:42:21+05:30,https://sansad.in/api_ls/ppHome/DailyCalendar?month=12&year=2026&day=19&locale=en
+bulletin_2,2026-12-18,2026-12-18,2026-12-20T02:42:21+05:30,https://sansad.in/api_ls/ppHome/DailyCalendar?month=12&year=2026&day=18&locale=en
+question_list,2026-12-24,2026-12-24,2026-12-20T02:42:21+05:30,https://sansad.in/api_ls/ppHome/DailyCalendar?month=12&year=2026&day=24&locale=en
