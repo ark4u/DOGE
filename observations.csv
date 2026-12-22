@@ -1056,3 +1056,9 @@ question,unstarred 232,2026-12-22,2026-12-22T20:38:28+05:30,https://sansad.in/ap
 answer_file,unstarred 232,2026-12-22,2026-12-22T20:38:28+05:30,https://sansad.in/getFile/lsapps/loksabhaquestions/annex/189/AU232_Fe1Ypo.pdf?source=lsapps
 question,unstarred 231,2026-12-22,2026-12-22T20:38:28+05:30,https://sansad.in/api_ls/question/qetFilteredQuestionsAns?loksabhaNo=18&sessionNumber=9&pageNo=1&pageSize=500&locale=en&answerdate=22.12.2026
 answer_file,unstarred 231,2026-12-22,2026-12-22T20:38:28+05:30,https://sansad.in/getFile/lsapps/loksabhaquestions/annex/189/AU231_pgjuII.pdf?source=lsapps
+revised_list_of_business,2026-12-23,2026-12-23,2026-12-23T02:24:40+05:30,https://sansad.in/getFile/dms/fetch/f06e9733-2bf8-4b4a-817e-04a224b44a46?source=dsp2
+list_of_business,2026-12-24,2026-12-24,2026-12-23T02:24:40+05:30,https://sansad.in/getFile/dms/fetch/1c4b4096-e265-44ef-843e-9020cf6a05ff?source=dsp2
+bulletin_1,2026-12-22,2026-12-22,2026-12-23T02:24:40+05:30,https://sansad.in/api_ls/ppHome/DailyCalendar?month=12&year=2026&day=22&locale=en
+synopsis,2026-12-22,2026-12-22,2026-12-23T02:24:40+05:30,https://sansad.in/api_ls/ppHome/DailyCalendar?month=12&year=2026&day=22&locale=en
+bill_introduced,Lok Sabha Bill 170 of 2026,2026-12-22,2026-12-23T02:24:40+05:30,https://sansad.in/getFile/BillsTexts/LSBillTexts/Asintroduced/AS INTRO1222202692418PM.pdf?source=legislation
+bill_passed_lok_sabha,Lok Sabha Bill 170 of 2026,2026-12-22,2026-12-23T02:24:40+05:30,https://sansad.in/api_rs/legislation/getBills?loksabha=&sessionNo=&billName=&house=&ministryName=&billType=&billCategory=&billStatus=&introductionDateFrom=&introductionDateTo=&passedInLsDateFrom=&passedInLsDateTo=&passedInRsDateFrom=&passedInRsDateTo=&page=1&size=25&locale=en&sortOn=billIntroducedDate&sortBy=desc
