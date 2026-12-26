@@ -3,6 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./e2e",
+  fullyParallel: true,
   forbidOnly: !!process.env.CI,
   reporter: "list",
   use: {
