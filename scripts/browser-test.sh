@@ -7,14 +7,28 @@
 #
 # Today shows one of four states, so its tests each need their own day. Tests tagged
 # with a state run after the others, with the read API restarted at that state's time.
+#
+# Building and loading the stack takes most of the time. With KEEP_STACK=1 it is left up,
+# to run a test again while fixing it, and the command to remove it is printed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [ -z "${HEAVY_HELD:-}" ]; then exec scripts/heavy.sh "scripts/$(basename "$0")" "$@"; fi
 
 export DOGE_FIXED_NOW=2026-12-18T09:00:00+05:30
 export WEB_PORT="${WEB_PORT:-3100}" API_PORT="${API_PORT:-8100}"
 export SITE_URL="http://localhost:$WEB_PORT"
 compose() { docker compose --project-name "${COMPOSE_PROJECT_NAME:-doge-browser-test}" "$@"; }
-trap 'compose down --volumes --remove-orphans >/dev/null 2>&1' EXIT
+finish() {
+  if [ -z "${KEEP_STACK:-}" ]; then
+    compose down --volumes --remove-orphans >/dev/null 2>&1
+    return
+  fi
+  echo "The stack is still up. Run a test again:"
+  echo "  (cd frontend && BASE_URL=$SITE_URL npx playwright test e2e/bills.spec.ts)"
+  echo "and remove it when done:"
+  echo "  docker compose --project-name ${COMPOSE_PROJECT_NAME:-doge-browser-test} down --volumes"
+}
+trap finish EXIT
 # Runs the loader at a stopped clock, answering from saved responses.
 load_at() {
   local now=$1
