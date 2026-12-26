@@ -3,6 +3,15 @@
 # `docker compose run --rm api python -m doge.loader`.
 name: doge
 
+# Checks run every second until a service first answers, so `up --wait` returns promptly,
+# then every 30 seconds: each one starts a process, and the web one renders the home page.
+x-check-timing: &check-timing
+  start_period: 60s
+  start_interval: 1s
+  interval: 30s
+  timeout: 5s
+  retries: 3
+
 services:
   db:
     image: postgres:16-alpine
@@ -14,9 +23,7 @@ services:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U doge -d doge"]
-      interval: 2s
-      timeout: 5s
-      retries: 30
+      <<: *check-timing
 
   api:
     build: ./backend
@@ -31,9 +38,7 @@ services:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
-      interval: 2s
-      timeout: 5s
-      retries: 30
+      <<: *check-timing
 
   web:
     build: ./frontend
@@ -47,9 +52,7 @@ services:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
-      interval: 2s
-      timeout: 5s
-      retries: 30
+      <<: *check-timing
 
 volumes:
   pgdata:
