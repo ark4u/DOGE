@@ -21,7 +21,7 @@ import json
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from datetime import time as clock_time
 from enum import StrEnum
@@ -105,12 +105,22 @@ class ReplayTransport:
     """Answers from saved responses by exact URL; any other URL gets a 404."""
 
     saved: Sequence[SavedResponse]
+    _by_url: dict[str, SavedResponse] = field(init=False, repr=False, default_factory=dict)
+    _indexed_saved: Sequence[SavedResponse] | None = field(init=False, repr=False, default=None)
+    _indexed_len: int = field(init=False, repr=False, default=-1)
 
     def get(self, url: str) -> Response:
-        for response in self.saved:
-            if response.url == url:
-                return Response(url, response.status, response.raw())
-        return Response(url, 404, b"")
+        if self._indexed_saved is not self.saved or self._indexed_len != len(self.saved):
+            by_url: dict[str, SavedResponse] = {}
+            for response in self.saved:
+                by_url.setdefault(response.url, response)
+            self._by_url = by_url
+            self._indexed_saved = self.saved
+            self._indexed_len = len(self.saved)
+        found = self._by_url.get(url)
+        if found is None:
+            return Response(url, 404, b"")
+        return Response(url, found.status, found.raw())
 
 
 class SourceError(Exception):
@@ -652,11 +662,28 @@ class SourceClient:
         JSON is archived with no body."""
         # Dates such as 2026/12/03 go as sansad.in's own pages send them, slashes unescaped.
         url = SANSAD + path + (f"?{urlencode(params, safe='/')}" if params else "")
-        fetched = self._fetch(url, partial(_cut_down, keep=keep) if keep is not None else None)
-        try:
-            return Fetched(url, fetched.fetched_at, json.loads(fetched.value))
-        except ValueError as e:
-            raise ShapeChanged(url, "the answer is not JSON") from e
+        parsed: Any = _UNSET
+        if keep is None:
+            fetched = self._fetch(url)
+            try:
+                parsed = json.loads(fetched.value)
+            except ValueError as e:
+                raise ShapeChanged(url, "the answer is not JSON") from e
+            return Fetched(url, fetched.fetched_at, parsed)
+
+        def cut(body: bytes) -> bytes:
+            nonlocal parsed
+            try:
+                data = json.loads(body)
+            except ValueError:
+                return b""
+            parsed = _withhold(data, keep)
+            return json.dumps(parsed, ensure_ascii=False).encode()
+
+        fetched = self._fetch(url, cut)
+        if parsed is _UNSET:
+            raise ShapeChanged(url, "the answer is not JSON")
+        return Fetched(url, fetched.fetched_at, parsed)
 
     def _fetch(self, url: str, cut: Callable[[bytes], bytes] | None = None) -> Fetched[bytes]:
         """Asks for one URL and archives the answer, cut down by `cut` if given."""
@@ -676,12 +703,10 @@ class SourceClient:
         self._asked = True
 
 
-def _cut_down(body: bytes, keep: frozenset[str]) -> bytes:
-    try:
-        data = json.loads(body)
-    except ValueError:
-        return b""
-    return json.dumps(_withhold(data, keep), ensure_ascii=False).encode()
+_UNSET = object()
+_ATTENDANCE_CODES = {code.value: code for code in AttendanceCode}
+_HOUSE_CODES = {house.value: house for house in House}
+_RANKS = {rank.value: rank for rank in Rank}
 
 
 def _json_or_none(body: bytes) -> Any:
@@ -730,10 +755,13 @@ def _cut_down_page(body: bytes, keep: frozenset[str]) -> bytes:
 
 def _withhold(value: Any, keep: frozenset[str]) -> Any:
     """Replaces the value of every object field not named in `keep` with null, at any depth."""
-    if isinstance(value, dict):
-        return {key: _withhold(item, keep) if key in keep else None for key, item in value.items()}
-    if isinstance(value, list):
-        return [_withhold(item, keep) for item in value]
+    if type(value) is dict:
+        return {
+            key: (_withhold(item, keep) if type(item) is dict or type(item) is list else item) if key in keep else None
+            for key, item in value.items()
+        }
+    if type(value) is list:
+        return [_withhold(item, keep) if type(item) is dict or type(item) is list else item for item in value]
     return value
 
 
@@ -851,17 +879,28 @@ def _parse_attendance(url: str, data: Any) -> list[AttendanceEntry]:
     if not isinstance(data, list):
         raise ShapeChanged(url, "expected a list of Members' attendance")
     entries: dict[int, AttendanceEntry] = {}
+    codes = _ATTENDANCE_CODES
     for item in data:
-        match item:
-            case {"mpsno": int(mpsno), "memberName": str(name), "attendanceStatus": str(code)}:
-                pass
-            case _:
-                raise ShapeChanged(url, f"an attendance entry lacks a field the loader reads: {_brief(item)}")
-        code = code.strip()
-        if code not in tuple(AttendanceCode):
-            raise ShapeChanged(url, f"Member {mpsno} has an attendance code the register's legend does not give: {code!r}")
-        entry = AttendanceEntry(mpsno, _tidy(name), AttendanceCode(code))
-        if entries.setdefault(mpsno, entry) != entry:
+        if type(item) is not dict:
+            raise ShapeChanged(url, f"an attendance entry lacks a field the loader reads: {_brief(item)}")
+        mpsno = item.get("mpsno")
+        name = item.get("memberName")
+        raw_code = item.get("attendanceStatus")
+        if type(mpsno) is not int or type(name) is not str or type(raw_code) is not str:
+            raise ShapeChanged(url, f"an attendance entry lacks a field the loader reads: {_brief(item)}")
+        code = codes.get(raw_code.strip())
+        if code is None:
+            raise ShapeChanged(
+                url, f"Member {mpsno} has an attendance code the register's legend does not give: {raw_code.strip()!r}"
+            )
+        cleaned_name = (
+            _tidy(name)
+            if "  " in name or "\t" in name or "\n" in name or "\r" in name or name != name.strip()
+            else name
+        )
+        entry = AttendanceEntry(mpsno, cleaned_name, code)
+        existing = entries.setdefault(mpsno, entry)
+        if existing is not entry and existing != entry:
             raise ShapeChanged(url, f"Member {mpsno} is listed twice with different codes")
     return list(entries.values())
 
@@ -890,16 +929,16 @@ def _parse_council(url: str, data: Any) -> list[CouncilMinister]:
             case _:
                 raise ShapeChanged(url, f"a Minister entry lacks a field the loader reads: {_brief(entry)}")
         name, rank = _without_title(_tidy(name)), _tidy(rank)
-        if house not in tuple(House):
+        if house not in _HOUSE_CODES:
             raise ShapeChanged(url, f"Minister {number} sits in an unknown House: {house!r}")
-        if rank not in tuple(Rank):
+        if rank not in _RANKS:
             raise ShapeChanged(url, f"Minister {number} has an unknown rank: {rank!r}")
         if not name:
             raise ShapeChanged(url, f"Minister {number} has no name")
         photo_url = entry.get("photoUrl")
         if photo_url is not None and not isinstance(photo_url, str):
             raise ShapeChanged(url, f"Minister {number}'s photoUrl is not text")
-        minister = CouncilMinister(House(house), number, name, Rank(rank), (photo_url or "").strip() or None)
+        minister = CouncilMinister(_HOUSE_CODES[house], number, name, _RANKS[rank], (photo_url or "").strip() or None)
         if ministers.setdefault((minister.house, number), minister) != minister:
             raise ShapeChanged(url, f"Minister {house} {number} is listed twice")
     return list(ministers.values())
