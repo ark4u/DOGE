@@ -19,7 +19,22 @@ from doge.loader import load_members, load_offices, load_photos
 from doge.offices import OfficeKind
 from doge.record import held_offices, measure_over
 from doge.sansad import SavedResponse, ShapeChanged
-from tests.conftest import COUNCIL, FETCHED, MEMBERS, PHOTO, VACANT, Site, at, entry, only, saved, saved_offices
+from tests.conftest import (
+    COUNCIL,
+    FETCHED,
+    MEMBERS,
+    MEMBERS_AND_OFFICES,
+    PHOTO,
+    VACANT,
+    Site,
+    at,
+    entry,
+    load_members_and_offices,
+    only,
+    saved,
+    saved_offices,
+    start_from,
+)
 
 LUCKNOW = "/members/4268-lucknow-uttar-pradesh"  # Rajnath Singh
 KOTA = "/members/4716-kota-rajasthan"  # Om Birla
@@ -38,11 +53,14 @@ def history_page(mpsno: int) -> str:
     return f"https://sansad.in/ls/members/biography/{mpsno}?from=members"
 
 
-def with_offices(engine: Engine) -> Site:
-    """The saved Member list, then the saved Offices, both loaded at FETCHED."""
+def with_offices(engine: Engine, read_log: bool = False) -> Site:
+    """The saved Member list, then the saved Offices, both loaded at FETCHED; loaded by this
+    test itself with `read_log`, because a copied database logs nothing."""
     site = Site(engine, saved(MEMBERS), saved(VACANT), *saved_offices())
-    load_members(engine, site.client(FETCHED))
-    load_offices(engine, site.client(FETCHED))
+    if read_log:
+        load_members_and_offices(engine, site)
+    else:
+        start_from(engine, MEMBERS_AND_OFFICES, lambda: load_members_and_offices(engine, site))
     return site
 
 
@@ -140,7 +158,7 @@ def test_a_vacant_office_and_an_undated_end_are_reported_not_guessed(
     engine: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.INFO, logger="doge.loader"):
-        site = with_offices(engine)
+        site = with_offices(engine, read_log=True)
 
     assert "deputy_speaker: no present holder: The position of Deputy Speaker has been vacant since May 2019." in (
         caplog.messages

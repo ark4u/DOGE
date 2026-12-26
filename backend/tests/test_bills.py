@@ -15,19 +15,22 @@ from sqlalchemy import Engine, text
 
 from doge.bills import Match, Names, settle_status
 from doge.clock import IST
-from doge.loader import load_bills, load_members, load_offices, load_sessions
+from doge.loader import load_bills, load_sessions
 from doge.sansad import BillKind, BillRecord, BillStatus, FetchFailed, House, SavedResponse, ShapeChanged
 from tests.conftest import (
     BILLS_LS,
     FETCHED,
     MEMBERS,
+    MEMBERS_AND_OFFICES,
     VACANT,
     Site,
     at,
+    load_members_and_offices,
     saved,
     saved_bills,
     saved_offices,
     saved_sessions,
+    start_from,
 )
 
 # When the saved Bills lists were fetched, as the tests stop the clock.
@@ -56,8 +59,10 @@ def with_bills(engine: Engine, *responses: SavedResponse) -> Site:
     """The saved Members and Offices loaded at FETCHED, then the saved Bills at READ.
     Responses given answer in front of the saved ones."""
     site = Site(engine, *responses, saved(MEMBERS), saved(VACANT), *saved_offices(), *saved_bills())
-    load_members(engine, site.client(FETCHED))
-    load_offices(engine, site.client(FETCHED))
+    if responses:
+        load_members_and_offices(engine, site)
+    else:
+        start_from(engine, MEMBERS_AND_OFFICES, lambda: load_members_and_offices(engine, site))
     load_bills(engine, site.client(READ))
     return site
 
