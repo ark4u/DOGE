@@ -52,15 +52,30 @@ compose up --detach --build --wait
 load_at "$DOGE_FIXED_NOW" sessions members offices attendance bills video "${replays[@]}"
 # The day papers each state's day would have seen, read at that day's time; and, for the
 # Sitting pages' test, those of 1 Dec 2026 read that evening, which first reads 30 Nov.
-for now in "$DOGE_FIXED_NOW" 2026-12-01T21:00:00+05:30; do
-  load_at "$now" papers --replay /fixtures/day-papers-2026-12-19.json
-done
+# All five timestamps run in one container so Python and the fixture file load once.
+paper_times=("$DOGE_FIXED_NOW" 2026-12-01T21:00:00+05:30)
 for state in "${states[@]}"; do
-  load_at "${state#* }" papers --replay /fixtures/day-papers-2026-12-19.json
+  paper_times+=("${state#* }")
 done
+compose run --rm -T --no-deps --volume "$PWD/backend/tests/fixtures:/fixtures:ro" api python - "${paper_times[@]}" <<'PY'
+import os, sys
+from pathlib import Path
+from doge.archive import RawArchive
+from doge.clock import clock_from_env
+from doge.db import make_engine
+from doge.loader import load_papers
+from doge.sansad import ReplayTransport, SavedResponse, SourceClient
+
+engine = make_engine(os.environ["DATABASE_URL"])
+transport = ReplayTransport(SavedResponse.from_file(Path("/fixtures/day-papers-2026-12-19.json")))
+archive = RawArchive(engine)
+for when in sys.argv[1:]:
+    count = load_papers(engine, SourceClient(transport, archive, clock_from_env(when), min_interval_seconds=0))
+    print(f"Loaded {count} day papers and uncorrected debates seen for the first time at {when}.")
+PY
 
 (cd frontend && BASE_URL="$SITE_URL" npx playwright test --grep-invert "@($(IFS='|'; echo "${tags[*]}"))\\b")
 for state in "${states[@]}"; do
-  DOGE_FIXED_NOW="${state#* }" compose up --detach --wait api
+  DOGE_FIXED_NOW="${state#* }" compose up --detach --no-build --wait api
   (cd frontend && BASE_URL="$SITE_URL" npx playwright test --grep "@${state%% *}\\b")
 done
