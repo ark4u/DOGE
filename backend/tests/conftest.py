@@ -7,19 +7,21 @@ the source client and the loader, and the read API's JSON comes out.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Connection, Engine, NullPool, create_engine, func, select, text
 from testcontainers.community.postgres import PostgresContainer
 
 from doge.api import create_app
 from doge.archive import RawArchive
 from doge.clock import IST, FixedClock
+from doge.db import record_source
 from doge.loader import load_attendance, load_members, load_offices, load_sessions
 from doge.migrate import upgrade
 from doge.sansad import ReplayTransport, SavedResponse, SourceClient
@@ -37,6 +39,8 @@ POSITIONS = "positions-held-2026-12-18.json"
 OFFICE_PAGES = ("speaker-2026-12-18.json", "deputy-speaker-2026-12-18.json", "leader-of-opposition-2026-12-18.json")
 # Every Sitting's attendance list, one answer per line, in date order.
 ATTENDANCE = "attendance-2026-12-18.json"
+# What the address of each of those lists, and of no other answer, contains.
+ATTENDANCE_LIST = "dateOfAttendance="
 # Calendars of papers and lists of uncorrected debates for the days the Today tests watch.
 PAPERS = "day-papers-2026-12-19.json"
 # The Lok Sabha's home page, whose settings give its live video.
@@ -125,19 +129,71 @@ def saved_answer(url: str) -> SavedResponse:
     return next(r for r in saved_papers() if r.url == url)
 
 
+# The tests' Postgres need not survive a crash, so it does not wait for the disk.
+NOT_DURABLE = "postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off"
+# The database at the latest migration with nothing loaded, which each test starts from a copy of.
+MIGRATED = "migrated"
+
+
 @pytest.fixture(scope="session")
 def database_url() -> Iterator[str]:
-    with PostgresContainer("postgres:16-alpine", driver="psycopg") as postgres:
-        yield postgres.get_connection_url()
+    with PostgresContainer("postgres:16-alpine", driver="psycopg").with_command(NOT_DURABLE) as postgres:
+        url = postgres.get_connection_url()
+        upgrade(url)
+        engine = create_engine(url)
+        save_state(engine, MIGRATED)
+        engine.dispose()
+        yield url
 
 
 def empty_database(database_url: str) -> Engine:
     """The database emptied and brought to the latest migration."""
     engine = create_engine(database_url)
-    with engine.begin() as connection:
-        connection.exec_driver_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
-    upgrade(database_url)
+    restore_state(engine, MIGRATED)
     return engine
+
+
+def save_state(engine: Engine, state: str) -> None:
+    """Keeps a copy of the database, to start other tests from."""
+    _copy_database(engine, str(engine.url.database), state)
+
+
+def start_from(engine: Engine, state: str, load: Callable[[], object]) -> None:
+    """Brings an empty database to a state several tests start from: loads it the first time,
+    and copies what that loaded afterwards. A copy logs nothing, so a test that reads the
+    loader's log for these steps loads them itself. A database that already has something
+    loaded is loaded again, never replaced."""
+    with engine.connect() as connection:
+        empty = connection.execute(select(func.count()).select_from(record_source)).scalar() == 0
+    if empty and restore_state(engine, state):
+        return
+    load()
+    if empty:
+        save_state(engine, state)
+
+
+def restore_state(engine: Engine, state: str) -> bool:
+    """Replaces the database with a copy kept earlier. Returns False if there is none."""
+    with _server(engine) as connection:
+        if not connection.execute(text("SELECT 1 FROM pg_database WHERE datname = :state"), {"state": state}).scalar():
+            return False
+    _copy_database(engine, state, str(engine.url.database))
+    return True
+
+
+def _copy_database(engine: Engine, source: str, target: str) -> None:
+    engine.dispose()  # Postgres copies only a database no one is connected to.
+    with _server(engine) as connection:
+        connection.exec_driver_sql(f'DROP DATABASE IF EXISTS "{target}" WITH (FORCE)')
+        connection.exec_driver_sql(f'CREATE DATABASE "{target}" TEMPLATE "{source}"')
+
+
+@contextmanager
+def _server(engine: Engine) -> Iterator[Connection]:
+    """A connection to the server outside the tests' database, which it can then replace."""
+    server = create_engine(engine.url.set(database="postgres"), isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    with server.connect() as connection:
+        yield connection
 
 
 @pytest.fixture
@@ -171,8 +227,18 @@ FETCHED = at("2026-12-18 10:17")
 def loaded(engine: Engine) -> Site:
     """The saved Member list and vacant Constituencies, loaded at FETCHED."""
     site = Site(engine, saved(MEMBERS), saved(VACANT))
-    load_members(engine, site.client(FETCHED))
+    start_from(engine, "members", lambda: load_members(engine, site.client(FETCHED)))
     return site
+
+
+# The state load_members_and_offices leaves, from the saved answers unedited.
+MEMBERS_AND_OFFICES = "members and offices"
+
+
+def load_members_and_offices(engine: Engine, site: Site) -> None:
+    """The Members, then the Offices, both loaded at FETCHED from the site's answers."""
+    load_members(engine, site.client(FETCHED))
+    load_offices(engine, site.client(FETCHED))
 
 
 def names(found: dict[str, Any]) -> list[str]:
@@ -193,6 +259,14 @@ def recorded(engine: Engine, *edited: SavedResponse) -> Site:
         *saved_offices(),
         *saved_attendance(),
     )
-    for load in (load_sessions, load_members, load_offices, load_attendance):
-        load(engine, site.client(FETCHED))
+
+    def load_the_rest() -> None:
+        load_sessions(engine, site.client(FETCHED))
+        load_members_and_offices(engine, site)
+
+    if all(ATTENDANCE_LIST in answer.url for answer in edited):
+        start_from(engine, "sessions, members and offices", load_the_rest)
+    else:
+        load_the_rest()
+    load_attendance(engine, site.client(FETCHED))
     return site
