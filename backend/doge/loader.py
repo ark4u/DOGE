@@ -26,6 +26,8 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+import psycopg
+from psycopg import sql
 from sqlalchemy import Connection, Engine, Table, delete, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as upsert
 
@@ -649,7 +651,7 @@ def load_attendance(engine: Engine, client: SourceClient) -> int:
     _check_offices(codes, offices)
 
     rows = [
-        {"member_id": memberships[mpsno][0], "date": day, "code": code}
+        (memberships[mpsno][0], day, code.value)
         for mpsno, days in codes.items()
         for day, code in days.items()
     ]
@@ -659,8 +661,7 @@ def load_attendance(engine: Engine, client: SourceClient) -> int:
                 attendance.c.member_id.in_(select(member.c.id).where(member.c.lok_sabha == LOK_SABHA))
             )
         )
-        if rows:
-            connection.execute(insert(attendance), rows)
+        _copy_attendance(connection, rows)
         for day, fetched in lists.items():
             _record_source(connection, attendance_source(day), fetched.url, fetched.fetched_at)
         connection.execute(
@@ -673,6 +674,20 @@ def load_attendance(engine: Engine, client: SourceClient) -> int:
                 .values(vacated_on=day.value, vacated_fetched_at=day.fetched_at)
             )
     return len(rows)
+
+
+def _copy_attendance(connection: Connection, rows: Iterable[tuple[int, date, str]]) -> None:
+    """Adds the entries with COPY: there are some 85,000, one per Member and Sitting, and an
+    INSERT is run once for each."""
+    columns = (attendance.c.member_id, attendance.c.date, attendance.c.code)
+    statement = sql.SQL("COPY {} ({}) FROM STDIN").format(
+        sql.Identifier(attendance.name), sql.SQL(", ").join(sql.Identifier(c.name) for c in columns)
+    )
+    driver = connection.connection.driver_connection
+    assert isinstance(driver, psycopg.Connection)
+    with driver.cursor() as cursor, cursor.copy(statement) as copy:
+        for row in rows:
+            copy.write_row(row)
 
 
 def _report_unplaced(entry: AttendanceEntry, day: date, memberships: int) -> None:
